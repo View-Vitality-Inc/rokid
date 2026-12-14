@@ -36,6 +36,8 @@ cd rokid
 npm install
 npm test
 npm run replay:all
+npm run ble:replay
+npm run e2e:timing
 npm run aix:check
 # optional pack:
 mkdir -p artifacts && npm run aix:pack && npm run aix:ls
@@ -49,6 +51,9 @@ npm run replay -- non-responder
 npm run replay -- noisy
 npm run replay -- disconnect
 ```
+
+BLE packet fixtures (no hardware): `npm run ble:replay` · virtual full-session timing: `npm run e2e:timing`  
+Day-one hardware steps: [docs/HARDWARE-BRINGUP.md](docs/HARDWARE-BRINGUP.md).
 
 ---
 
@@ -152,7 +157,8 @@ Studio wireless first; keep adb+scrcpy as the secondary capture path.
 1. Confirm firmware **≥ 4.0.4** (dual BLE). Check in Polar app / manufacturer docs.
 2. **Do not factory-reset without Nate.**
 3. Moisten electrodes; wear strap; quit Polar app if it holds an exclusive BLE link (**UNVERIFIED** interaction — test both).
-4. Live BLE is Phase 4. Phase 1 Sensor “Pair sensor” button explains Simulator/permission limits.
+4. Live BLE: Connect → **Pair sensor** (needs glasses + `navigator.bluetooth`). Simulator still has **no Bluetooth** — use demo.
+5. Full bring-up, log capture, unverified assumptions: [docs/HARDWARE-BRINGUP.md](docs/HARDWARE-BRINGUP.md).
 
 ---
 

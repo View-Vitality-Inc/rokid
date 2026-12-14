@@ -17,4 +17,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run replay:all
+      - run: npm run ble:replay
+      - run: npm run e2e:timing
       - run: npm run aix:check

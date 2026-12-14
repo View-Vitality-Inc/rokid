@@ -7,6 +7,7 @@
 
 <script setup>
 import { MockHeartRateSource } from '../../lib/mock-heart-rate-source.js';
+import { BleHeartRateSource } from '../../lib/ble-heart-rate-source.js';
 import { SessionOrchestrator } from '../../lib/session-orchestrator.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { DISCLAIMER } from '../../lib/constants.js';
@@ -38,8 +39,12 @@ export default {
   },
   onLoad() {
     const app = getApp();
+    const mode = app?.globalData?.sourceMode || 'mock';
     const scenario = app?.globalData?.mockScenario || 'responder';
-    const source = new MockHeartRateSource({ scenario });
+    const source =
+      mode === 'ble'
+        ? new BleHeartRateSource()
+        : new MockHeartRateSource({ scenario });
     const self = this;
     this._orch = new SessionOrchestrator({
       source,
@@ -51,8 +56,12 @@ export default {
       onCommand: (cmd) => self._onVoiceCmd(cmd)
     });
     this._speech.start();
-    this._orch.start().catch(() => {
-      self.setData({ phaseLabel: 'ERROR', adaptText: 'mock source failed' });
+    this._orch.start().catch((err) => {
+      self.setData({
+        phaseLabel: 'ERROR',
+        adaptText: mode === 'ble' ? 'BLE connect failed — try demo signal' : 'mock source failed'
+      });
+      console.warn(err);
     });
     this._armUiTick();
   },

@@ -12,7 +12,13 @@
       "id": "ble-h10",
       "capability": "Web Bluetooth Heart Rate Service",
       "status": "BLOCKED",
-      "notes": "BleHeartRateSource + bluetooth-adapter; permission string UNVERIFIED; glasses/H10 proof pending Phase 4"
+      "notes": "BleHeartRateSource reconnect+ingest + fixtures verified in Node; permission string + glasses/H10 proof still BLOCKED — see docs/HARDWARE-BRINGUP.md"
+    },
+    {
+      "id": "ble-parser-fixtures",
+      "capability": "0x2A37 parse / malformed / multi-RR",
+      "status": "implemented",
+      "evidence": "sim/ble-fixtures/packets.json + npm run ble:replay + tests/node/ble-reconnect.test.js"
     },
     {
       "id": "platform-adapters",

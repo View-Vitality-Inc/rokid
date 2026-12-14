@@ -10,10 +10,12 @@ import {
 export const HR_SERVICE = HR_SERVICE_ALIAS;
 export const HR_MEASUREMENT = HR_MEASUREMENT_UUID;
 
+/** Default reconnect schedule (ms). Dual-BLE assumption: firmware ≥4.0.4. */
+export const DEFAULT_RECONNECT_BACKOFF_MS = Object.freeze([500, 1000, 2000, 4000, 8000]);
+
 /**
  * Polar H10 (or any HRM) over AIUI Web Bluetooth Heart Rate Service.
- * Uses `createBluetoothAdapter` so Node tests can inject fakes.
- * Full reconnect/backoff + packet replay lands in Phase 4.
+ * Injectable bluetooth adapter; reconnect with exponential backoff.
  */
 export class BleHeartRateSource {
   /**
@@ -21,6 +23,10 @@ export class BleHeartRateSource {
    *   bluetooth?: any,
    *   bleAdapter?: ReturnType<typeof createBluetoothAdapter>,
    *   now?: () => number,
+   *   schedule?: (fn: Function, ms: number) => any,
+   *   clearSchedule?: (id: any) => void,
+   *   reconnectBackoffMs?: number[],
+   *   maxReconnectAttempts?: number,
    * }} [opts]
    */
   constructor(opts = {}) {
@@ -28,6 +34,12 @@ export class BleHeartRateSource {
       opts.bleAdapter ||
       createBluetoothAdapter({ bluetooth: opts.bluetooth });
     this.now = opts.now || (() => Date.now());
+    this.schedule = opts.schedule || ((fn, ms) => setTimeout(fn, ms));
+    this.clearSchedule = opts.clearSchedule || ((id) => clearTimeout(id));
+    this.reconnectBackoffMs = opts.reconnectBackoffMs || [...DEFAULT_RECONNECT_BACKOFF_MS];
+    this.maxReconnectAttempts =
+      opts.maxReconnectAttempts ?? this.reconnectBackoffMs.length;
+
     this._emitter = new Emitter();
     this._state = ConnectionStates.IDLE;
     this._lastSample = null;
@@ -35,6 +47,12 @@ export class BleHeartRateSource {
     this._server = null;
     this._characteristic = null;
     this._onValue = null;
+    this._onDisconnected = null;
+    this._wantConnected = false;
+    this._reconnectAttempt = 0;
+    this._reconnectTimer = null;
+    this._connectOptions = {};
+    this._parseErrors = 0;
   }
 
   getState() {
@@ -43,6 +61,10 @@ export class BleHeartRateSource {
 
   getLastSample() {
     return this._lastSample;
+  }
+
+  getParseErrorCount() {
+    return this._parseErrors;
   }
 
   onState(cb) {
@@ -57,7 +79,46 @@ export class BleHeartRateSource {
     return this.onState(cb);
   }
 
+  /**
+   * Feed a raw 0x2A37 buffer (tests / recorded streams) without GATT.
+   * @param {ArrayBuffer|Uint8Array|DataView} buffer
+   */
+  ingestMeasurement(buffer) {
+    try {
+      const parsed = parseHrMeasurement(buffer);
+      const sample = {
+        t: this.now(),
+        hrBpm: parsed.hrBpm,
+        rrMs: parsed.rrMs,
+        contact: parsed.contact,
+        energyExpended: parsed.energyExpended,
+      };
+      this._lastSample = sample;
+      this._emitter.emit('sample', sample);
+      if (parsed.contact === false) {
+        this._emitter.emit('state', {
+          state: this._state,
+          t: this.now(),
+          contactLost: true,
+        });
+      }
+      return sample;
+    } catch (err) {
+      this._parseErrors += 1;
+      this._emitter.emit('parse_error', { t: this.now(), error: String(err?.message || err) });
+      return null;
+    }
+  }
+
   async connect(options = {}) {
+    this._connectOptions = options;
+    this._wantConnected = true;
+    this._reconnectAttempt = 0;
+    this._clearReconnectTimer();
+    return this._connectOnce();
+  }
+
+  async _connectOnce() {
     if (!this._ble.available()) {
       this._setState(ConnectionStates.ERROR);
       throw new Error(
@@ -65,9 +126,18 @@ export class BleHeartRateSource {
       );
     }
 
-    this._setState(ConnectionStates.SCANNING);
+    const scanning =
+      this._state === ConnectionStates.RECONNECTING
+        ? ConnectionStates.RECONNECTING
+        : ConnectionStates.SCANNING;
+    this._setState(scanning);
+
     try {
-      this._device = await this._ble.requestDevice(options);
+      if (!this._device) {
+        this._device = await this._ble.requestDevice(this._connectOptions);
+        this._bindDisconnect(this._device);
+      }
+
       this._setState(ConnectionStates.CONNECTING);
       this._server = await this._device.gatt.connect();
       let service;
@@ -78,31 +148,75 @@ export class BleHeartRateSource {
       }
       this._characteristic = await service.getCharacteristic(HR_MEASUREMENT_UUID);
       this._onValue = (event) => {
-        try {
-          const value = event.target.value;
-          const parsed = parseHrMeasurement(value);
-          const sample = {
-            t: this.now(),
-            hrBpm: parsed.hrBpm,
-            rrMs: parsed.rrMs,
-            contact: parsed.contact,
-          };
-          this._lastSample = sample;
-          this._emitter.emit('sample', sample);
-        } catch {
-          /* ignore malformed packets */
-        }
+        const value = event?.target?.value;
+        if (value) this.ingestMeasurement(value);
       };
       this._characteristic.addEventListener('characteristicvaluechanged', this._onValue);
       await this._characteristic.startNotifications();
+      this._reconnectAttempt = 0;
       this._setState(ConnectionStates.CONNECTED);
     } catch (err) {
+      if (this._wantConnected && this._reconnectAttempt < this.maxReconnectAttempts) {
+        this._scheduleReconnect();
+        return;
+      }
       this._setState(ConnectionStates.ERROR);
       throw err;
     }
   }
 
-  async disconnect() {
+  _bindDisconnect(device) {
+    if (this._onDisconnected) {
+      try {
+        device.removeEventListener?.('gattserverdisconnected', this._onDisconnected);
+      } catch {
+        /* ignore */
+      }
+    }
+    this._onDisconnected = () => {
+      this._teardownGatt(false);
+      if (this._wantConnected) {
+        this._scheduleReconnect();
+      } else {
+        this._setState(ConnectionStates.DISCONNECTED);
+      }
+    };
+    device.addEventListener?.('gattserverdisconnected', this._onDisconnected);
+  }
+
+  _scheduleReconnect() {
+    if (!this._wantConnected) return;
+    if (this._reconnectAttempt >= this.maxReconnectAttempts) {
+      this._setState(ConnectionStates.ERROR);
+      this._emitter.emit('reconnect_exhausted', {
+        t: this.now(),
+        attempts: this._reconnectAttempt,
+      });
+      return;
+    }
+    const delay =
+      this.reconnectBackoffMs[
+        Math.min(this._reconnectAttempt, this.reconnectBackoffMs.length - 1)
+      ];
+    this._reconnectAttempt += 1;
+    this._setState(ConnectionStates.RECONNECTING);
+    this._clearReconnectTimer();
+    this._reconnectTimer = this.schedule(() => {
+      this._reconnectTimer = null;
+      return this._connectOnce().catch(() => {
+        /* next backoff scheduled inside _connectOnce or exhausted */
+      });
+    }, delay);
+  }
+
+  _clearReconnectTimer() {
+    if (this._reconnectTimer != null) {
+      this.clearSchedule(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+  }
+
+  _teardownGatt(clearDevice) {
     try {
       if (this._characteristic && this._onValue) {
         this._characteristic.removeEventListener(
@@ -110,14 +224,39 @@ export class BleHeartRateSource {
           this._onValue,
         );
       }
+    } catch {
+      /* ignore */
+    }
+    this._characteristic = null;
+    this._server = null;
+    this._onValue = null;
+    if (clearDevice) {
+      try {
+        if (this._device && this._onDisconnected) {
+          this._device.removeEventListener?.(
+            'gattserverdisconnected',
+            this._onDisconnected,
+          );
+        }
+      } catch {
+        /* ignore */
+      }
+      this._device = null;
+      this._onDisconnected = null;
+    }
+  }
+
+  async disconnect() {
+    this._wantConnected = false;
+    this._clearReconnectTimer();
+    try {
       if (this._device?.gatt?.connected) {
         this._device.gatt.disconnect();
       }
+    } catch {
+      /* ignore */
     } finally {
-      this._characteristic = null;
-      this._server = null;
-      this._device = null;
-      this._onValue = null;
+      this._teardownGatt(true);
       this._setState(ConnectionStates.DISCONNECTED);
     }
   }
@@ -128,6 +267,15 @@ export class BleHeartRateSource {
 
   stop() {
     return this.disconnect();
+  }
+
+  /** Test helper: simulate GATT drop while wanting connection. */
+  simulateDisconnect() {
+    if (this._onDisconnected) this._onDisconnected();
+    else {
+      this._teardownGatt(false);
+      if (this._wantConnected) this._scheduleReconnect();
+    }
   }
 
   _setState(state) {

@@ -61,16 +61,22 @@ export default {
     wx.navigateTo({ url: '/pages/session/index?mode=mock' });
   },
   pairSensor() {
-    // Phase 4 path — Studio Simulator cannot exercise BLE
+    const platform = createPlatform();
     const app = getApp();
+    if (!platform.bluetooth.available()) {
+      if (app?.globalData) app.globalData.sourceMode = 'mock';
+      this.setData({
+        status: 'error',
+        statusLabel: 'BLE unavailable here',
+        bleNote:
+          'Use demo signal in Simulator (no Bluetooth). Live H10 needs glasses + firmware ≥4.0.4. Permission: ' +
+          BLUETOOTH_PERMISSION_STATUS
+      });
+      return;
+    }
     if (app?.globalData) app.globalData.sourceMode = 'ble';
-    this.setData({
-      status: 'error',
-      statusLabel: 'BLE unavailable here',
-      bleNote:
-        'Use demo signal in Simulator (midpoint path). Live H10 needs glasses + firmware ≥4.0.4. Permission: ' +
-        BLUETOOTH_PERMISSION_STATUS
-    });
+    this.setData({ status: 'connecting', statusLabel: 'Connecting (H10)…' });
+    wx.navigateTo({ url: '/pages/session/index?mode=ble' });
   },
   cycleScenario() {
     const list = this.data.scenarios;

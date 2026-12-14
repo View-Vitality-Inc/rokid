@@ -24,8 +24,9 @@ Built on prior View Vitality work where relevant (e.g. Polar H10 BLE experience 
 | --- | --- | --- |
 | **1** | Mock HR + Simulator agent + replay CLI + tests | On `main` (`84cc18d`) |
 | **2** | Midpoint WIP (docs, Simulator demo path, TESTING) | PR stack base |
-| **3** | Glasses synthetic adapters + packaging + device TESTING | This branch / open PR |
-| **4–5** | H10 BLE → submission prep | Follow-on stacked PRs |
+| **3** | Glasses synthetic adapters + packaging + device TESTING | PR stack |
+| **4** | H10 BLE + packet replay + HARDWARE-BRINGUP | This branch / open PR |
+| **5** | Submission prep (no upload) | Follow-on |
 
 Simulator has **no Bluetooth** — use **Use demo signal** on the Sensor page.  
 Midpoint checklist: [docs/midpoint-wip.md](docs/midpoint-wip.md) · Deadline **Thu Dec 17, 2026, 7:00 PM PT**.
@@ -36,6 +37,8 @@ Midpoint checklist: [docs/midpoint-wip.md](docs/midpoint-wip.md) · Deadline **T
 npm install
 npm test
 npm run replay:all
+npm run ble:replay
+npm run e2e:timing
 npm run aix:check
 ```
 
@@ -68,6 +71,7 @@ docs/                  # plan, digest, decisions/
 - [TESTING.md](TESTING.md) — Studio, Simulator, glasses, adb/scrcpy, H10 firmware, midpoint
 - [docs/midpoint-wip.md](docs/midpoint-wip.md) — Dec 17 check-in notes (Nate submits form)
 - [docs/lifecycle-dim-assumptions.md](docs/lifecycle-dim-assumptions.md) — glasses lifecycle / dim (UNVERIFIED)
+- [docs/HARDWARE-BRINGUP.md](docs/HARDWARE-BRINGUP.md) — day-one mock→real, H10, logs, risks
 - [docs/decisions/](docs/decisions/) — approved numbers & env ADR
 - [docs/hrv-breathing-coach.plan.md](docs/hrv-breathing-coach.plan.md)
 - [docs/docs-digest.md](docs/docs-digest.md)

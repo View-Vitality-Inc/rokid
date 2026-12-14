@@ -1,0 +1,57 @@
+{
+  "description": "Recorded / synthetic 0x2A37 Heart Rate Measurement byte streams for parser + BleHeartRateSource ingest tests. RR units are 1/1024 s.",
+  "disclaimer": "Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment.",
+  "packets": [
+    {
+      "id": "hr8-only",
+      "hex": "00 48",
+      "expect": { "hrBpm": 72, "rrCount": 0, "contact": null }
+    },
+    {
+      "id": "hr16",
+      "hex": "01 2c 01",
+      "expect": { "hrBpm": 300, "rrCount": 0 }
+    },
+    {
+      "id": "hr-rr-1000ms",
+      "hex": "10 3c 00 04",
+      "expect": { "hrBpm": 60, "rrCount": 1, "rr0ApproxMs": 1000 }
+    },
+    {
+      "id": "hr-energy-rr",
+      "hex": "18 46 10 00 00 04",
+      "expect": { "hrBpm": 70, "energyExpended": 16, "rrCount": 1 }
+    },
+    {
+      "id": "multi-rr",
+      "hex": "10 46 00 04 80 03 00 04",
+      "expect": { "hrBpm": 70, "rrCount": 3 }
+    },
+    {
+      "id": "contact-detected",
+      "hex": "16 41 00 04",
+      "expect": { "hrBpm": 65, "contact": true, "rrCount": 1 }
+    },
+    {
+      "id": "contact-lost",
+      "hex": "14 41 00 04",
+      "expect": { "hrBpm": 65, "contact": false, "rrCount": 1 }
+    },
+    {
+      "id": "malformed-truncated-hr16",
+      "hex": "01 2c",
+      "expectError": true
+    },
+    {
+      "id": "malformed-empty",
+      "hex": "10",
+      "expectError": true
+    },
+    {
+      "id": "malformed-odd-rr-tail",
+      "hex": "10 46 00 04 80",
+      "expect": { "hrBpm": 70, "rrCount": 1 },
+      "notes": "Trailing odd byte ignored by parser loop"
+    }
+  ]
+}
