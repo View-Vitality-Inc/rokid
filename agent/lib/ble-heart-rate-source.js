@@ -1,23 +1,32 @@
 import { ConnectionStates, Emitter } from './heart-rate-source.js';
 import { parseHrMeasurement } from './parse-hr-measurement.js';
+import {
+  createBluetoothAdapter,
+  HR_MEASUREMENT_UUID,
+  HR_SERVICE_ALIAS,
+  HR_SERVICE_UUID,
+} from '../adapters/bluetooth-adapter.js';
 
-export const HR_SERVICE = 'heart_rate';
-export const HR_MEASUREMENT = '00002a37-0000-1000-8000-00805f9b34fb';
+export const HR_SERVICE = HR_SERVICE_ALIAS;
+export const HR_MEASUREMENT = HR_MEASUREMENT_UUID;
 
 /**
- * Phase 4 scaffold: real Polar H10 over Web Bluetooth Heart Rate Service.
- * Phase 1 delivers mock path; this stays interface-ready and throws if used
- * without a bluetooth adapter / navigator.bluetooth.
+ * Polar H10 (or any HRM) over AIUI Web Bluetooth Heart Rate Service.
+ * Uses `createBluetoothAdapter` so Node tests can inject fakes.
+ * Full reconnect/backoff + packet replay lands in Phase 4.
  */
 export class BleHeartRateSource {
   /**
    * @param {{
-   *   bluetooth?: { requestDevice: Function, scanDevices?: Function },
+   *   bluetooth?: any,
+   *   bleAdapter?: ReturnType<typeof createBluetoothAdapter>,
    *   now?: () => number,
    * }} [opts]
    */
   constructor(opts = {}) {
-    this.bluetooth = opts.bluetooth || (typeof navigator !== 'undefined' ? navigator.bluetooth : null);
+    this._ble =
+      opts.bleAdapter ||
+      createBluetoothAdapter({ bluetooth: opts.bluetooth });
     this.now = opts.now || (() => Date.now());
     this._emitter = new Emitter();
     this._state = ConnectionStates.IDLE;
@@ -49,23 +58,25 @@ export class BleHeartRateSource {
   }
 
   async connect(options = {}) {
-    if (!this.bluetooth || typeof this.bluetooth.requestDevice !== 'function') {
+    if (!this._ble.available()) {
       this._setState(ConnectionStates.ERROR);
       throw new Error(
-        'Web Bluetooth unavailable. Use mock demo signal for Phase 1 / Simulator.',
+        'Web Bluetooth unavailable. Use mock demo signal (Simulator / glasses synthetic).',
       );
     }
 
     this._setState(ConnectionStates.SCANNING);
     try {
-      this._device = await this.bluetooth.requestDevice({
-        filters: options.filters || [{ services: [HR_SERVICE] }],
-        optionalServices: options.optionalServices || [HR_SERVICE],
-      });
+      this._device = await this._ble.requestDevice(options);
       this._setState(ConnectionStates.CONNECTING);
       this._server = await this._device.gatt.connect();
-      const service = await this._server.getPrimaryService(HR_SERVICE);
-      this._characteristic = await service.getCharacteristic(HR_MEASUREMENT);
+      let service;
+      try {
+        service = await this._server.getPrimaryService(HR_SERVICE_ALIAS);
+      } catch {
+        service = await this._server.getPrimaryService(HR_SERVICE_UUID);
+      }
+      this._characteristic = await service.getCharacteristic(HR_MEASUREMENT_UUID);
       this._onValue = (event) => {
         try {
           const value = event.target.value;

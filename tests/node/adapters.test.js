@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  createBluetoothAdapter,
+  HR_SERVICE_ALIAS,
+} from '../../agent/adapters/bluetooth-adapter.js';
+import { createPlatform } from '../../agent/adapters/platform.js';
+import { matchVoiceCommand } from '../../agent/adapters/speech-adapter.js';
+import { createStorageAdapter } from '../../agent/adapters/storage-adapter.js';
+import { BleHeartRateSource } from '../../agent/lib/ble-heart-rate-source.js';
+import { ConnectionStates } from '../../agent/lib/heart-rate-source.js';
+
+describe('createBluetoothAdapter', () => {
+  it('classifies missing API', () => {
+    const ble = createBluetoothAdapter({ bluetooth: null });
+    assert.equal(ble.classify(), 'no_api');
+    assert.equal(ble.available(), false);
+  });
+
+  it('requestDevice rejects when unavailable', async () => {
+    const ble = createBluetoothAdapter({ bluetooth: null });
+    await assert.rejects(() => ble.requestDevice(), (err) => err.code === 'BLE_UNAVAILABLE');
+  });
+
+  it('forwards requestDevice with HR filters', async () => {
+    const calls = [];
+    const ble = createBluetoothAdapter({
+      bluetooth: {
+        requestDevice: async (opts) => {
+          calls.push(opts);
+          return { id: 'fake' };
+        },
+      },
+    });
+    assert.equal(ble.classify(), 'ready');
+    const device = await ble.requestDevice();
+    assert.equal(device.id, 'fake');
+    assert.ok(calls[0].filters.some((f) => f.services?.includes(HR_SERVICE_ALIAS)));
+  });
+});
+
+describe('BleHeartRateSource + adapter', () => {
+  it('errors cleanly without bluetooth', async () => {
+    const src = new BleHeartRateSource({ bluetooth: null });
+    await assert.rejects(() => src.connect());
+    assert.equal(src.getState(), ConnectionStates.ERROR);
+  });
+});
+
+describe('matchVoiceCommand', () => {
+  it('maps phrases', () => {
+    assert.equal(matchVoiceCommand('please start a reset'), 'start');
+    assert.equal(matchVoiceCommand('STOP now'), 'stop');
+    assert.equal(matchVoiceCommand('too fast'), 'slower');
+    assert.equal(matchVoiceCommand('go faster'), 'faster');
+    assert.equal(matchVoiceCommand('hello'), null);
+  });
+});
+
+describe('createStorageAdapter', () => {
+  it('uses memory fallback', () => {
+    const s = createStorageAdapter();
+    s.setItem('k', 'v');
+    assert.equal(s.getItem('k'), 'v');
+    s.removeItem('k');
+    assert.equal(s.getItem('k'), null);
+  });
+});
+
+describe('createPlatform', () => {
+  it('reports adapter readiness', () => {
+    const p = createPlatform({ bluetooth: null });
+    const r = p.report();
+    assert.equal(r.bluetooth, 'no_api');
+    assert.ok(['ready', 'unavailable'].includes(r.speech));
+    assert.ok(['ready', 'unavailable'].includes(r.tts));
+    assert.equal(r.storage, 'ready');
+  });
+});

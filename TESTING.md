@@ -94,12 +94,18 @@ Also copied in `agent/AGENTS.md`.
 
 ---
 
-## 3. Wireless glasses path (Studio → Hi Rokid)
+## 3. Wireless glasses path (Studio → Hi Rokid) — Phase 3 primary
 
-1. In Studio: Package & Save / Device Debug package for **Breath Coach**.
+Goal: prove **synthetic / demo signal** coach on loaner glasses (no H10 yet).
+
+1. In Studio: Package & Save / Device Debug for **Breath Coach**  
+   - Name: Breath Coach · Version: 1.0.0 · Category: **Life** · Intent: `agent/aiui-package.json`
 2. On iPhone: **Hi Rokid** paired to glasses → Developer Options → AIUI → **Update glasses resource**.
 3. Say: “Hi Rokid, open Breath Coach” (wake name **UNVERIFIED** — if taken, rename in Studio and update `AGENTS.md`).
-4. Prefer **demo signal** first on-device before attempting H10.
+4. On glasses: Home → Sensor → **Use demo signal** → full session → Summary.
+5. Fill device matrix checkboxes in [docs/lifecycle-dim-assumptions.md](docs/lifecycle-dim-assumptions.md).
+
+**Log / failure capture (wireless):** note Studio build id, glasses firmware if shown, and whether TTS/ASR worked. Prefer screen recording from over-shoulder phone if scrcpy unavailable.
 
 ---
 
@@ -111,6 +117,8 @@ On Nate’s machine (cloud VM often lacks `adb`):
 # once: platform-tools on PATH
 adb devices
 npm install
+npx aix check ./agent
+npx aix pack ./agent -o ./artifacts/hrv-breathing-coach.aix
 npx aix install ./agent          # or install the packed .aix
 npx aix launch-page ./agent
 ```
@@ -120,10 +128,22 @@ npx aix launch-page ./agent
 ```bash
 # USB debugging authorized on glasses / bridge device as documented by Rokid
 adb devices
+adb logcat | tee glasses-breath-coach.log   # filter later; keep raw capture
 scrcpy   # mirror for recording; filming notes only — agents do not film
 ```
 
 Studio wireless first; keep adb+scrcpy as the secondary capture path.
+
+### Phase 3 device checklist (synthetic only)
+
+| Step | Pass? |
+| --- | --- |
+| Wireless package installs | |
+| Agent opens by wake / launcher | |
+| Demo signal session completes | |
+| HUD readable bright + dim ambient | |
+| Tap Stop / voice stop works | |
+| TTS summary heard (or graceful silent) | |
 
 ---
 

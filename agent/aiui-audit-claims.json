@@ -12,7 +12,19 @@
       "id": "ble-h10",
       "capability": "Web Bluetooth Heart Rate Service",
       "status": "BLOCKED",
-      "notes": "Scaffolded BleHeartRateSource; permission string UNVERIFIED; Simulator cannot prove"
+      "notes": "BleHeartRateSource + bluetooth-adapter; permission string UNVERIFIED; glasses/H10 proof pending Phase 4"
+    },
+    {
+      "id": "platform-adapters",
+      "capability": "Isolated BLE/TTS/ASR/storage adapters",
+      "status": "implemented",
+      "evidence": "agent/adapters/* + tests/node/adapters.test.js"
+    },
+    {
+      "id": "glasses-synthetic",
+      "capability": "On-device demo signal session",
+      "status": "BLOCKED",
+      "notes": "Packaging + wireless/adb docs ready; needs Nate loaner glasses matrix in lifecycle-dim-assumptions.md"
     },
     {
       "id": "runtime-0.20.1",
