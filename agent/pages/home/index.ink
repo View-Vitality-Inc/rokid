@@ -13,7 +13,8 @@ export default {
     title: 'BREATH COACH',
     subtitle: 'Live HR + guided breathing',
     disclaimer: DISCLAIMER,
-    mockHint: 'Demo signal ready (Simulator has no Bluetooth)'
+    mockHint: 'Simulator: no Bluetooth — use demo signal next',
+    flowHint: 'Home → Sensor → Use demo signal → Session → Summary'
   },
   onLoad() {
     const app = getApp();
@@ -42,6 +43,7 @@ export default {
   </view>
   <text class="subtitle">{{subtitle}}</text>
   <text class="hint">{{mockHint}}</text>
+  <text class="flow">{{flowHint}}</text>
   <view class="cta" bindtap="startSession">
     <text class="cta-text">Start session</text>
   </view>
@@ -88,6 +90,11 @@ export default {
 .hint {
   margin-top: 12px;
   font-size: 13px;
+  color: rgba(64, 255, 94, 0.4);
+}
+.flow {
+  margin-top: 6px;
+  font-size: 11px;
   color: rgba(64, 255, 94, 0.4);
 }
 .cta {
