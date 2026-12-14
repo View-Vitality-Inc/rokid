@@ -1,11 +1,12 @@
-# Stretch stubs (post–Phase 1 MVP)
+# Stretch stubs (post-MVP)
 
-Priority if MVP is solid: **Web Audio cues → LLM one-liner → Chinese**.
+Priority if MVP is solid **on glasses**: **Web Audio cues → LLM one-liner → Chinese**.  
+Prefer Phase 4 BLE risk surfacing and Dec 20 submission quality first.
 
-| Stretch | Phase 1 stance |
+| Stretch | Stance |
 | --- | --- |
-| Web Audio inhale/exhale tones | Not wired. Prefer after Simulator demo is green. Hook near session pacer tick. |
+| Web Audio inhale/exhale tones | Not wired. Hook near session pacer tick after device demo is green. |
 | LLM one-liner (`LanguageModel`) | Not wired. TTS uses template `buildSummarySpeech` only. |
 | Chinese strings | Not wired. English-only HUD + disclaimer. |
 
-No blockers for Phase 1 PR.
+No blockers for Phase 2–5 PRs.

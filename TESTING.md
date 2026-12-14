@@ -193,12 +193,13 @@ Current Project env id (observed): see dashboard; agent cannot finish linking al
 ## 8. Filming notes (do not film from agents)
 
 - Midpoint: Simulator Loom is fine backup.  
-- Final: 1–3 min **on glasses** workflow.  
+- Final: 1–3 min **on glasses** workflow — shot list in [docs/submission/demo-shot-list.md](docs/submission/demo-shot-list.md).  
 - Capture options: over-shoulder phone, or scrcpy mirror.  
-- Store listing (separate from hackathon): 3–5 preview media, ≥1 image + ≥1 video — **later**, not Phase 1.
+- Store listing (separate from hackathon): 3–5 preview media — [docs/submission/store-media-notes.md](docs/submission/store-media-notes.md).  
+- Final checklist (Nate submits): [docs/submission/final-checklist.md](docs/submission/final-checklist.md).
 
 ---
 
-## 9. Stretch (not required for Phase 1 PR)
+## 9. Stretch (only if MVP solid on hardware)
 
-Priority if MVP solid: Web Audio breath cues → LLM one-liner summary → Chinese strings. Otherwise leave stubbed/documented.
+Priority: Web Audio breath cues → LLM one-liner summary → Chinese strings. See `docs/stretch-stubs.md`. Prefer surfacing BLE/integration risks first.
