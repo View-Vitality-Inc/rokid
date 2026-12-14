@@ -1,0 +1,43 @@
+# Node / web
+node_modules/
+.pnpm-store/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.npm/
+.eslintcache
+coverage/
+.nyc_output/
+dist/
+build/
+.cache/
+.parcel-cache/
+.vite/
+*.tsbuildinfo
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# AIX build output and local media (keep submission media out of git unless intentional)
+artifacts/
+*.aix
+media/exports/
+*.mov
+*.mp4
+# NOTE: do NOT ignore .aix/agent-id - 'aix pack' uses it to keep the agent identity stable across checkouts/CI.
+
+# Python (helper scripts)
+__pycache__/
+*.pyc
+.venv/
