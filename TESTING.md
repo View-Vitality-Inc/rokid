@@ -1,0 +1,157 @@
+# Testing — Breath Coach (Phase 1)
+
+**Disclaimer:** Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment.
+
+Primary runtime target: **AIUI v0.20.1** (Studio Global v1.4.0 listed only this version on 2026-12-14).  
+Studio import root: **`agent/`** (directory that contains `app.json`).
+
+---
+
+## 0. What the cloud agent verified vs Nate-only
+
+| Item | Status |
+| --- | --- |
+| `npm test` (parser, RR, RMSSD, pacer, mock, session) | Run in CI / local Node |
+| `npm run replay:all` (4 scenarios) | Run in CI / local Node |
+| `npx aix check ./agent` | Run after `npm install` |
+| Studio Simulator click-through | **Nate only** (needs Studio login) |
+| Wireless glasses package / Hi Rokid | **Nate only** (loaner hardware) |
+| adb + scrcpy lens capture | **Nate only** (local machine) |
+| Live Polar H10 BLE | **Phase 4** — Simulator has **no Bluetooth** |
+| Bluetooth permission string | **UNVERIFIED** (Studio Permission Dependencies UI empty) |
+| Agent wake name “Breath Coach” free? | **UNVERIFIED** |
+| Cursor dashboard env link | **Nate** if Project still unbound — see §7 |
+
+---
+
+## 1. Headless (any machine with Node ≥20)
+
+```bash
+git clone https://github.com/View-Vitality-Inc/rokid.git
+cd rokid
+npm install
+npm test
+npm run replay:all
+npm run aix:check
+# optional pack:
+mkdir -p artifacts && npm run aix:pack && npm run aix:ls
+```
+
+Replay one scenario:
+
+```bash
+npm run replay -- responder
+npm run replay -- non-responder
+npm run replay -- noisy
+npm run replay -- disconnect
+```
+
+---
+
+## 2. AIUI Studio import (Nate)
+
+1. Sign in at [AIUI Studio Global](https://aiui-global.rokid.com/) (not China Studio). Confirm Studio **v1.4.0+** and runtime **AIUI v0.20.1**.
+2. **New Agent** → **Import from GitHub (Remote)**  
+   - Repo: `View-Vitality-Inc/rokid`  
+   - Branch: PR branch or `main` after merge  
+   - **Subdirectory / project directory: `agent`**
+3. Or **Import from local folder** → select the `agent` folder (the one with `app.json`).
+4. Open **Simulator**. There is **no Bluetooth** in Simulator — use **Use demo signal** on the Sensor page.
+5. Click through: Home → Connect → demo → Session (pacer + HR/RMSSD) → Summary (TTS if available).
+6. Voice: try “start a reset” / “stop” if Simulator mic works; always have tap fallbacks.
+
+### Device Debug / AIX packaging fields (draft in repo)
+
+| Field | Value |
+| --- | --- |
+| Agent Name | Breath Coach |
+| Version | 1.0.0 |
+| App Category | **Life** |
+| Intent Description | See `agent/aiui-package.json` (≤500 chars) |
+
+Also copied in `agent/AGENTS.md`.
+
+---
+
+## 3. Wireless glasses path (Studio → Hi Rokid)
+
+1. In Studio: Package & Save / Device Debug package for **Breath Coach**.
+2. On iPhone: **Hi Rokid** paired to glasses → Developer Options → AIUI → **Update glasses resource**.
+3. Say: “Hi Rokid, open Breath Coach” (wake name **UNVERIFIED** — if taken, rename in Studio and update `AGENTS.md`).
+4. Prefer **demo signal** first on-device before attempting H10.
+
+---
+
+## 4. Wired path — adb + AIX (+ optional scrcpy)
+
+On Nate’s machine (cloud VM often lacks `adb`):
+
+```bash
+# once: platform-tools on PATH
+adb devices
+npm install
+npx aix install ./agent          # or install the packed .aix
+npx aix launch-page ./agent
+```
+
+**Lens / HUD capture for midpoint or submission drafts:**
+
+```bash
+# USB debugging authorized on glasses / bridge device as documented by Rokid
+adb devices
+scrcpy   # mirror for recording; filming notes only — agents do not film
+```
+
+Studio wireless first; keep adb+scrcpy as the secondary capture path.
+
+---
+
+## 5. Polar H10 checklist (before any reset)
+
+1. Confirm firmware **≥ 4.0.4** (dual BLE). Check in Polar app / manufacturer docs.
+2. **Do not factory-reset without Nate.**
+3. Moisten electrodes; wear strap; quit Polar app if it holds an exclusive BLE link (**UNVERIFIED** interaction — test both).
+4. Live BLE is Phase 4. Phase 1 Sensor “Pair sensor” button explains Simulator/permission limits.
+
+---
+
+## 6. Mock toggle / scenarios
+
+On Connect page: **Use demo signal**. Tap **Cycle demo scenario** to rotate:
+
+- `responder` — RSA grows near 6/min  
+- `non-responder` — flat HRV → pacer should slow  
+- `noisy` — ectopics / noise  
+- `disconnect` — contact loss then disconnect  
+
+Headless equivalent: `npm run replay -- <scenario>`.
+
+---
+
+## 7. Cursor environment (dashboard)
+
+Repo commits `.cursor/environment.json` (install Node tools + `npm install`).
+
+If the Project environment is still empty/`{}` in the dashboard:
+
+1. Open [Cursor Dashboard → Environments](https://cursor.com/dashboard/cloud-agents/environments)
+2. Select / create the environment linked to `View-Vitality-Inc/rokid`
+3. Point it at the repo `.cursor/environment.json` (or paste the same `install` script)
+4. Trigger a new environment build so future agents boot with deps
+
+Current Project env id (observed): see dashboard; agent cannot finish linking alone.
+
+---
+
+## 8. Filming notes (do not film from agents)
+
+- Midpoint: Simulator Loom is fine backup.  
+- Final: 1–3 min **on glasses** workflow.  
+- Capture options: over-shoulder phone, or scrcpy mirror.  
+- Store listing (separate from hackathon): 3–5 preview media, ≥1 image + ≥1 video — **later**, not Phase 1.
+
+---
+
+## 9. Stretch (not required for Phase 1 PR)
+
+Priority if MVP solid: Web Audio breath cues → LLM one-liner summary → Chinese strings. Otherwise leave stubbed/documented.

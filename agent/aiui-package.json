@@ -1,0 +1,6 @@
+{
+  "agentName": "Breath Coach",
+  "version": "1.0.0",
+  "appCategory": "Life",
+  "intentDescription": "Guided breathing coach for Rokid Glasses. Uses a Polar H10 (or demo signal) to show live heart rate and beat-to-beat variability beside an adaptive breath pacer. Baseline, paced session, and spoken summary. Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment."
+}

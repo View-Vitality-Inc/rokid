@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "scopeClosed": true,
+  "claims": [
+    {
+      "id": "mock-hr-simulator",
+      "capability": "MockHeartRateSource",
+      "status": "implemented",
+      "evidence": "tests/node + sim/replay-cli.js; Studio Simulator has no Bluetooth"
+    },
+    {
+      "id": "ble-h10",
+      "capability": "Web Bluetooth Heart Rate Service",
+      "status": "BLOCKED",
+      "notes": "Scaffolded BleHeartRateSource; permission string UNVERIFIED; Simulator cannot prove"
+    },
+    {
+      "id": "runtime-0.20.1",
+      "capability": "AIUI runtime target",
+      "status": "declared",
+      "notes": "Primary target 0.20.1 per Studio Global v1.4.0; engine not hard-pinned forever"
+    }
+  ]
+}
