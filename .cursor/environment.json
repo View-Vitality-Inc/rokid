@@ -1,0 +1,10 @@
+{
+  "name": "rokid-hrv-breathing-coach",
+  "install": "node -v && npm -v && npm install && npx skills add BreezeLife/rokid-aiui-agent-skill --skill rokid-aiui-agent --agent cursor --global || true && npx aix --help && npm test && npm run replay:all && npm run aix:check",
+  "terminals": [
+    {
+      "name": "test",
+      "command": "npm test"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "pages": [
+    "pages/home/index",
+    "pages/connect/index",
+    "pages/session/index",
+    "pages/summary/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "Breath Coach"
+  },
+  "permissions": ["RECORD_AUDIO"]
+}

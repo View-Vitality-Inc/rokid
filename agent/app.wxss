@@ -1,0 +1,22 @@
+/* Monochrome green on black — AIUI glasses HUD tokens */
+page {
+  width: 480px;
+  min-height: 120px;
+  max-height: 352px;
+  color: #40ff5e;
+  background-color: #000000;
+  box-sizing: border-box;
+}
+
+.op-100 {
+  color: #40ff5e;
+}
+.op-60 {
+  color: rgba(64, 255, 94, 0.6);
+}
+.op-40 {
+  color: rgba(64, 255, 94, 0.4);
+}
+.op-8 {
+  color: rgba(64, 255, 94, 0.08);
+}

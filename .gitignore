@@ -31,11 +31,13 @@ Thumbs.db
 
 # AIX build output and local media (keep submission media out of git unless intentional)
 artifacts/
-*.aix
+# Packed artifacts only (*.aix files). Do NOT use a pattern that matches `.aix/` dirs
+# (`*.aix` also matches the directory name `.aix` because * can be empty).
+artifacts/**/*.aix
 media/exports/
 *.mov
 *.mp4
-# NOTE: do NOT ignore .aix/agent-id - 'aix pack' uses it to keep the agent identity stable across checkouts/CI.
+# Keep agent/.aix/agent-id tracked — 'aix pack' uses it for stable agent identity.
 
 # Python (helper scripts)
 __pycache__/

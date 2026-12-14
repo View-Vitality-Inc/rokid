@@ -1,0 +1,21 @@
+{
+  "name": "rokid-hrv-breathing-coach",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HRV Breathing Coach for Rokid Glasses (AIUI) — View Vitality",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/node/*.test.js",
+    "replay": "node sim/replay-cli.js",
+    "replay:all": "node sim/replay-cli.js --all",
+    "aix:check": "npx aix check ./agent",
+    "aix:pack": "npx aix pack ./agent -o ./artifacts/hrv-breathing-coach.aix",
+    "aix:ls": "npx aix ls ./artifacts/hrv-breathing-coach.aix"
+  },
+  "devDependencies": {
+    "@yodaos-pkg/aix-cli": "^0.13.0"
+  }
+}

@@ -1,0 +1,115 @@
+<script def>
+{
+  "navigationBarTitleText": "Breath Coach",
+  "description": "Start a guided breathing reset. Voice: start a reset. Wellness only — not a medical device."
+}
+</script>
+
+<script setup>
+import { DISCLAIMER } from '../../lib/constants.js';
+
+export default {
+  data: {
+    title: 'BREATH COACH',
+    subtitle: 'Live HR + guided breathing',
+    disclaimer: DISCLAIMER,
+    mockHint: 'Demo signal ready (Simulator has no Bluetooth)'
+  },
+  onLoad() {
+    const app = getApp();
+    if (app && app.globalData) {
+      app.globalData.sourceMode = 'mock';
+    }
+  },
+  startSession() {
+    wx.navigateTo({ url: '/pages/connect/index' });
+  },
+  onVoiceWakeup() {
+    // Temple / wake fallback path — Simulator support UNVERIFIED
+  },
+  handleKey(e) {
+    // Enter / confirm → start
+    const key = e?.key || e?.detail?.key;
+    if (key === 'Enter' || key === 'enter') this.startSession();
+  }
+};
+</script>
+
+<page class="page" bindkeyup="handleKey">
+  <view class="row brand">
+    <text class="title">{{title}}</text>
+    <text class="badge">mock</text>
+  </view>
+  <text class="subtitle">{{subtitle}}</text>
+  <text class="hint">{{mockHint}}</text>
+  <view class="cta" bindtap="startSession">
+    <text class="cta-text">Start session</text>
+  </view>
+  <text class="voice">Voice: “start a reset” · Tap: confirm</text>
+  <text class="disclaimer">{{disclaimer}}</text>
+</page>
+
+<style>
+.page {
+  width: 480px;
+  min-height: 200px;
+  max-height: 352px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  background-color: #000000;
+  color: #40ff5e;
+}
+.row {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.brand {
+  margin-bottom: 4px;
+}
+.title {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 1px;
+}
+.badge {
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.4);
+  border: 1px solid rgba(64, 255, 94, 0.4);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.subtitle {
+  font-size: 15px;
+  color: rgba(64, 255, 94, 0.6);
+  margin-top: 4px;
+}
+.hint {
+  margin-top: 12px;
+  font-size: 13px;
+  color: rgba(64, 255, 94, 0.4);
+}
+.cta {
+  margin-top: 20px;
+  padding: 10px 14px;
+  border: 1px solid rgba(64, 255, 94, 0.6);
+  border-radius: 6px;
+  align-self: flex-start;
+}
+.cta-text {
+  font-size: 18px;
+  color: #40ff5e;
+}
+.voice {
+  margin-top: 12px;
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.4);
+}
+.disclaimer {
+  margin-top: 16px;
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.4);
+  line-height: 1.35;
+}
+</style>
