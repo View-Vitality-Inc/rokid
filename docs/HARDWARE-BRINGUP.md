@@ -29,16 +29,18 @@ Expected: all green. `e2e:timing` uses a **virtual clock** (full baseline+paced 
 
 ## 1. Day-one switch: mock → real
 
+**Primary path = wireless** (Studio Package & Save → Hi Rokid Update glasses resource). Wired `adb`/`scrcpy` is optional and currently **BLOCKED** without a 5-pin cable — see §7–§8.
+
 | Step | Action | Expected |
 | --- | --- | --- |
 | 1 | Import `agent/` in Studio Global (0.20.1) | Project opens |
-| 2 | Simulator: **Use demo signal** | Full session works (midpoint path) |
-| 3 | Package Breath Coach → Hi Rokid → Update glasses resource | Agent on glasses |
-| 4 | Glasses: still **Use demo signal** first | HUD + TTS/ASR matrix |
+| 2 | Simulator: **Use demo signal** | Full session works (midpoint path) — **no glasses pairing required** |
+| 3 | Package Breath Coach → Hi Rokid → Update glasses resource | Agent on glasses (needs phone↔glasses pair) |
+| 4 | Glasses: still **Use demo signal** first; open Connect **DBG** | HUD + TTS/ASR matrix; BLE diagnostic lines |
 | 5 | H10 firmware **≥ 4.0.4** (dual BLE) | Check Polar app — **do not factory-reset without Nate** |
 | 6 | Moisten electrodes; wear strap; **quit Polar app** if it holds exclusive BLE | **UNVERIFIED** interaction |
 | 7 | Glasses Connect → **Pair sensor** (user gesture while HUD bright) | `requestDevice` picker / connect |
-| 8 | Notifications on `0x2A37` | Live HR + RR → RMSSD non-null within ~60s |
+| 8 | Notifications on `0x2A37`; Session **DBG** for counters | Live HR + RR → RMSSD non-null within ~60s |
 
 Code path: `createBluetoothAdapter` → `BleHeartRateSource` (reconnect backoff 0.5→8s). Pages keep tap fallbacks.
 
@@ -76,9 +78,11 @@ npm run ble:replay
 
 ---
 
-## 3. Log capture (adb / scrcpy)
+## 3. Log capture (adb / scrcpy) — optional
 
-Cloud agents often lack `adb`. On Nate’s machine:
+Prefer **wireless Studio → Hi Rokid** when there is no 5-pin development cable (see §7).
+
+When a **5-pin data cable** + Hi Rokid **ADB debugging** are available:
 
 ```bash
 adb devices
@@ -88,7 +92,62 @@ scrcpy   # mirror HUD for recording
 
 Also keep: Studio package build id, glasses firmware string (if shown), H10 firmware, whether Polar app was quit.
 
-Wireless-only: phone over-shoulder video + notes; less ideal for logcat.
+Wireless-only: phone over-shoulder video + notes; use on-HUD **DBG** panels (Connect + Session) instead of logcat.
+
+---
+
+## 7. No dev cable / wireless-only
+
+**Constraint (2026-12-14):** loaner kit has the **3-pin charging cable only**. The standard charge cable does **not** expose ADB. Without a 5-pin development cable:
+
+| Path | Status |
+| --- | --- |
+| `adb devices` / `logcat` / `scrcpy` | **BLOCKED** |
+| Studio **Package & Save** → Hi Rokid **Update glasses resource** | **Primary** |
+| On-HUD diagnostics (`DBG` on Connect + Session) | **Required** for BLE/permission failures |
+
+### Wireless deploy checklist
+
+1. AIUI Studio Global **0.20.1** — import `agent/` (not repo root).
+2. Simulator: **Use demo signal** end-to-end (works without glasses pairing).
+3. Package & Save Breath Coach — record build / package id.
+4. Hi Rokid (once glasses pair to phone) → Developer / AIUI → **Update glasses resource**.
+5. “Hi Rokid, open Breath Coach” — note if wake name is taken.
+6. On Connect: confirm **DBG** shows `nav.bluetooth` present/MISSING, `classify`, `getAvailability`, permission constant, remembered device count.
+7. Session: tap **DBG** for mode, source state, HR sample count, RR window count, contact, parse errors, reconnect#, last error.
+
+### Hi Rokid pairing troubleshooting (no factory reset unless Nate asks)
+
+If glasses fail to pair to iPhone (iOS 16+ is fine for the app):
+
+1. Forget the glasses under iOS **Settings → Bluetooth**.
+2. Hi Rokid → **+ → Add device**; put glasses in pairing mode (function button → blue LED per kit card).
+3. Try a **~12s force restart** of the glasses, then add device again.
+4. Confirm Hi Rokid is signed into the **same Rokid account / region (Global)** as Studio.
+5. If the loaner still looks bound to a **previous tester**, ask Rokid (e.g. Sihan) to **unbind** — do **not** factory-reset the glasses or H10 without Nate’s explicit OK.
+
+Fallback demo order remains: Glasses+H10 → Glasses+mock → Simulator+mock.
+
+---
+
+## 8. Day-one results
+
+| Field | Value |
+| --- | --- |
+| Date (America/Los_Angeles) | 2026-12-14 evening |
+| Branch / tip | `cphase4-h10-ble-7198` + bring-up fixes `chw-bringup-fixes-9807` |
+| Pre-flight | `npm ci` / `npm test` (47+) / `npm run aix:check` green on Phase 4 tip |
+| Phone | iPhone Xs · **iOS 18.7.3** (meets Hi Rokid iOS 16+) |
+| Hi Rokid pairing | **FAILING** — glasses do not complete pair; likely still linked to a previous tester account. Nate trying: forget BT, Add device, blue-LED pairing, 12s force restart. Factory reset / unbind → escalate to Rokid (Sihan); **no reset without Nate**. |
+| USB / ADB | **BLOCKED** — **no 5-pin data cable** (3-pin charge only). `adb devices` empty on Mac. |
+| Capture plan | Wireless-only: Studio package → Hi Rokid update; HUD **DBG** overlay; over-shoulder video if needed |
+| Studio package build id | _pending_ |
+| Glasses firmware | _pending_ |
+| H10 firmware | _pending_ (≥4.0.4 required) |
+| Polar app quit before pair? | _pending_ |
+| Wake name “Breath Coach” free? | _pending_ |
+| `navigator.bluetooth` on glasses | _pending_ (read from Connect DBG) |
+| BLE permission string | still **UNVERIFIED** |
 
 ---
 

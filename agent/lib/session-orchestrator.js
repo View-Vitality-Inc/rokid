@@ -56,6 +56,7 @@ export class SessionOrchestrator {
     this.baselineRmssd = null;
     this._hrSum = 0;
     this._hrCount = 0;
+    this._hrSampleCount = 0;
     this._baselineRmssdSamples = [];
     this._lastAdaptAt = null;
     this._lastTickAt = null;
@@ -145,12 +146,20 @@ export class SessionOrchestrator {
             lastReason: this.pacer.lastReason,
           };
 
+    const sourceDebug =
+      typeof this.source.getDebugSnapshot === 'function'
+        ? this.source.getDebugSnapshot()
+        : null;
+
     return {
       phase: this.phase,
       phaseElapsedMs: phaseElapsed,
       pacedLeftMs: pacedLeft,
       hrBpm: this.lastSample?.hrBpm ?? null,
       contact: this.lastSample?.contact ?? null,
+      lastRrMs: this.lastSample?.rrMs ?? [],
+      rrCount: rr.length,
+      hrSampleCount: this._hrSampleCount,
       rmssd,
       lnRmssd,
       rmssdTrend: rmssdTrend(rmssd, this.baselineRmssd),
@@ -160,6 +169,7 @@ export class SessionOrchestrator {
       adaptLog: this.pacer.log.slice(),
       summary: this.summary,
       sourceState: this.source.getState(),
+      sourceDebug,
     };
   }
 
@@ -171,6 +181,7 @@ export class SessionOrchestrator {
     this.baselineRmssd = null;
     this._hrSum = 0;
     this._hrCount = 0;
+    this._hrSampleCount = 0;
     this._baselineRmssdSamples = [];
     this._lastAdaptAt = null;
     this._lastTickAt = null;
@@ -182,6 +193,7 @@ export class SessionOrchestrator {
   _onSample(sample) {
     if (this._ended) return;
     this.lastSample = sample;
+    this._hrSampleCount += 1;
     const t = sample.t ?? this.now();
     this.rrBuffer.push(t, sample.rrMs || []);
 

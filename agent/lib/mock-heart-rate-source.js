@@ -117,6 +117,20 @@ export class MockHeartRateSource {
     return this._lastSample;
   }
 
+  /** Wireless bring-up parity with BleHeartRateSource.getDebugSnapshot(). */
+  getDebugSnapshot() {
+    return {
+      state: this._state,
+      parseErrors: 0,
+      reconnectAttempt: 0,
+      wantConnected: this._state === ConnectionStates.CONNECTED,
+      hasDevice: false,
+      sampleCount: 0,
+      lastError: null,
+      bleClassify: 'mock',
+    };
+  }
+
   onState(cb) {
     return this._emitter.on('state', cb);
   }
