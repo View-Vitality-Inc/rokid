@@ -20,7 +20,14 @@ Built on prior View Vitality work where relevant (e.g. Polar H10 BLE experience 
 
 ## Status
 
-**Phase 1:** AIUI agent + mock HR path + Node replay CLI + headless tests. Simulator has **no Bluetooth** — demo signal is required there.
+| Phase | Focus | State |
+| --- | --- | --- |
+| **1** | Mock HR + Simulator agent + replay CLI + tests | On `main` (`84cc18d`) |
+| **2** | Midpoint WIP (docs, Simulator demo path, TESTING) | This branch / open PR |
+| **3+** | Glasses synthetic → H10 BLE → submission prep | Follow-on stacked PRs |
+
+Simulator has **no Bluetooth** — use **Use demo signal** on the Sensor page.  
+Midpoint checklist: [docs/midpoint-wip.md](docs/midpoint-wip.md) · Deadline **Thu Dec 17, 2026, 7:00 PM PT**.
 
 ## Quick start (headless)
 
@@ -57,7 +64,8 @@ docs/                  # plan, digest, decisions/
 
 ## Docs
 
-- [TESTING.md](TESTING.md) — Studio, Simulator, glasses, adb/scrcpy, H10 firmware
+- [TESTING.md](TESTING.md) — Studio, Simulator, glasses, adb/scrcpy, H10 firmware, midpoint
+- [docs/midpoint-wip.md](docs/midpoint-wip.md) — Dec 17 check-in notes (Nate submits form)
 - [docs/decisions/](docs/decisions/) — approved numbers & env ADR
 - [docs/hrv-breathing-coach.plan.md](docs/hrv-breathing-coach.plan.md)
 - [docs/docs-digest.md](docs/docs-digest.md)

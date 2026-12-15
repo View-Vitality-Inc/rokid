@@ -1,9 +1,12 @@
-# Testing — Breath Coach (Phase 1)
+# Testing — Breath Coach
 
 **Disclaimer:** Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment.
 
 Primary runtime target: **AIUI v0.20.1** (Studio Global v1.4.0 listed only this version on 2026-12-14).  
 Studio import root: **`agent/`** (directory that contains `app.json`).
+
+**WIP repo (midpoint):** https://github.com/View-Vitality-Inc/rokid  
+**Midpoint notes:** [docs/midpoint-wip.md](docs/midpoint-wip.md)
 
 ---
 
@@ -15,6 +18,7 @@ Studio import root: **`agent/`** (directory that contains `app.json`).
 | `npm run replay:all` (4 scenarios) | Run in CI / local Node |
 | `npx aix check ./agent` | Run after `npm install` |
 | Studio Simulator click-through | **Nate only** (needs Studio login) |
+| Midpoint Google Form submit | **Nate only** — form URL **UNVERIFIED** in-repo |
 | Wireless glasses package / Hi Rokid | **Nate only** (loaner hardware) |
 | adb + scrcpy lens capture | **Nate only** (local machine) |
 | Live Polar H10 BLE | **Phase 4** — Simulator has **no Bluetooth** |
@@ -48,6 +52,22 @@ npm run replay -- disconnect
 
 ---
 
+## 1b. Midpoint check-in (Thu Dec 17, 2026, 7:00 PM PT)
+
+| Item | Notes |
+| --- | --- |
+| Form | Nate submits via Discord / Pioneer kit Project Form — URL **UNVERIFIED** here |
+| WIP GitHub URL | `https://github.com/View-Vitality-Inc/rokid` |
+| Studio branch | Midpoint PR branch (or `main` after Nate merges) |
+| Directory | `agent` |
+| Demo bar | Simulator synthetic session (or glasses if loaner arrived) |
+| Headless proof | `npm test && npm run replay:all` |
+| Agents | Do **not** submit forms or film Loom |
+
+Full checklist: [docs/midpoint-wip.md](docs/midpoint-wip.md).
+
+---
+
 ## 2. AIUI Studio import (Nate)
 
 1. Sign in at [AIUI Studio Global](https://aiui-global.rokid.com/) (not China Studio). Confirm Studio **v1.4.0+** and runtime **AIUI v0.20.1**.
@@ -56,9 +76,10 @@ npm run replay -- disconnect
    - Branch: PR branch or `main` after merge  
    - **Subdirectory / project directory: `agent`**
 3. Or **Import from local folder** → select the `agent` folder (the one with `app.json`).
-4. Open **Simulator**. There is **no Bluetooth** in Simulator — use **Use demo signal** on the Sensor page.
-5. Click through: Home → Connect → demo → Session (pacer + HR/RMSSD) → Summary (TTS if available).
-6. Voice: try “start a reset” / “stop” if Simulator mic works; always have tap fallbacks.
+4. Open **Simulator**. There is **no Bluetooth** in Simulator — use **Use demo signal** on the Sensor page (primary green CTA).
+5. Click through: Home → Connect → **Use demo signal** → Session (pacer + HR/RMSSD) → Summary (TTS if available).
+6. For midpoint filming: prefer scenario `responder`; use **Cycle demo scenario** only if you want non-responder / noisy / disconnect.
+7. Voice: try “start a reset” / “stop” if Simulator mic works; always have tap fallbacks.
 
 ### Device Debug / AIX packaging fields (draft in repo)
 
