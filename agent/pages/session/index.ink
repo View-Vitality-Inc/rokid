@@ -11,7 +11,12 @@ import { BleHeartRateSource } from '../../lib/ble-heart-rate-source.js';
 import { SessionOrchestrator } from '../../lib/session-orchestrator.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { DISCLAIMER } from '../../lib/constants.js';
-import { formatSessionDebugLines } from '../../lib/hardware-debug.js';
+import {
+  extractKeyCode,
+  formatSessionDebugLines,
+  isTempleSwipeCode,
+  TEMPLE_SWIPE_DEBOUNCE_MS
+} from '../../lib/hardware-debug.js';
 
 function fmtMs(ms) {
   if (ms == null || !Number.isFinite(ms)) return '--:--';
@@ -85,8 +90,17 @@ export default {
     });
     this._armUiTick();
   },
+  /**
+   * 2-finger double-tap blanks the HUD but historically left timers/orchestrator
+   * running → countdown continued and SUMMARY+TTS still fired. Abort here.
+   * 1-finger double-tap Back remains unintercepted (Backspace → host); that path
+   * also hits onHide/onUnload and must not open summary TTS.
+   */
+  onHide() {
+    this._abortSession('display_off');
+  },
   onUnload() {
-    this._tearDown();
+    this._abortSession('page_unload');
   },
   _armUiTick() {
     const tick = () => {
@@ -98,7 +112,7 @@ export default {
     this._uiTimer = setTimeout(tick, 250);
   },
   _applySnap(snap) {
-    if (!snap) return;
+    if (!snap || this._suppressSummaryNav) return;
     const left =
       snap.phase === 'PACED'
         ? 'paced ' + fmtMs(snap.pacedLeftMs) + ' left'
@@ -157,6 +171,31 @@ export default {
       debugText: next ? this._lastDebugText || '…' : ''
     });
   },
+  /**
+   * Temple swipe toggles DBG (no touch HUD). Never GlobalHook / Backspace —
+   * double-tap Back must reach the host (leave session / close agent).
+   */
+  onKeyUp(event) {
+    const code = extractKeyCode(event);
+    if (code === 'Backspace' || code === 'GlobalHook') return;
+    if (!isTempleSwipeCode(code)) return;
+    const now = Date.now();
+    if (this._lastSwipeAt && now - this._lastSwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
+      try {
+        event?.preventDefault?.();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    this._lastSwipeAt = now;
+    try {
+      event?.preventDefault?.();
+    } catch {
+      /* ignore */
+    }
+    this.toggleDebug();
+  },
   _onVoiceCmd(cmd) {
     if (cmd === 'stop') this.endSession();
     else if (cmd === 'slower') this.slower();
@@ -171,13 +210,32 @@ export default {
   endSession() {
     this._orch?.stop('user_stop');
   },
+  /** Stop timers/source without SUMMARY navigation or TTS. */
+  _abortSession(reason) {
+    if (this._aborted) {
+      this._tearDown();
+      return;
+    }
+    this._aborted = true;
+    this._suppressSummaryNav = true;
+    this._navigating = true;
+    if (this._orch && !this._orch._ended) {
+      try {
+        this._orch.abort(reason);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    this._tearDown();
+  },
   _tearDown() {
     if (this._uiTimer) clearTimeout(this._uiTimer);
     this._uiTimer = null;
     this._speech?.stop?.();
+    // Prefer abort (no SUMMARY). Legacy stop only if somehow still running.
     if (this._orch && !this._orch._ended) {
       try {
-        this._orch.stop('page_unload');
+        this._orch.abort('page_unload');
       } catch (e) {
         /* ignore */
       }
@@ -195,6 +253,7 @@ export default {
     <text class="mode">src {{modeLabel}}</text>
     <view class="chip tiny" bindtap="toggleDebug"><text class="chip-text">DBG</text></view>
   </view>
+  <text class="hint">Swipe → DBG · voice “stop” · 1-tap Back exits · 2-finger blanks &amp; aborts</text>
   <view class="rule"></view>
   <view class="pacer">
     <text class="pacer-label">{{pacerLabel}}</text>
@@ -244,6 +303,11 @@ export default {
 .mode {
   font-size: 11px;
   color: rgba(64, 255, 94, 0.45);
+}
+.hint {
+  margin-top: 4px;
+  font-size: 10px;
+  color: rgba(64, 255, 94, 0.4);
 }
 .rule {
   margin-top: 6px;

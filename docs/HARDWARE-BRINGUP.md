@@ -105,6 +105,8 @@ Wireless-only: phone over-shoulder video + notes; use on-HUD **DBG** panels (Con
 | `adb devices` / `logcat` / `scrcpy` | **BLOCKED** |
 | Studio **Package & Save** → Hi Rokid **Update glasses resource** | **Primary** |
 | On-HUD diagnostics (`DBG` on Connect + Session) | **Required** for BLE/permission failures |
+| Temple **swipe** → toggle DBG (no touch HUD; `bindtap` unusable) | Do **not** use GlobalHook / Backspace |
+| 2-finger double-tap (display blank) | Session **`onHide` → abort** (no SUMMARY/TTS); 1-finger double-tap Back still host `Backspace` |
 
 ### Wireless deploy checklist
 

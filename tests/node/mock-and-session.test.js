@@ -100,6 +100,32 @@ describe('SessionOrchestrator', () => {
     assert.ok(orch.summary);
     assert.ok(orch.summary.endRateBpm >= 4.5);
   });
+
+  it('abort ends without SUMMARY (display-off / Back path)', async () => {
+    const clock = createClock(0);
+    const src = new MockHeartRateSource({
+      scenario: 'responder',
+      manual: true,
+      now: () => clock.now(),
+    });
+    const orch = new SessionOrchestrator({
+      source: src,
+      now: () => clock.now(),
+      baselineMs: 5_000,
+      pacedMs: 20_000,
+    });
+    await orch.start();
+    clock.advance(1000);
+    orch.advance(1000);
+    orch.abort('display_off');
+    assert.equal(orch._ended, true);
+    assert.equal(orch.phase, SessionPhase.IDLE);
+    assert.equal(orch.summary?.aborted, true);
+    assert.equal(orch.summary?.reason, 'display_off');
+    clock.advance(30_000);
+    orch.advance(30_000);
+    assert.equal(orch.phase, SessionPhase.IDLE);
+  });
 });
 
 describe('HistoryStore', () => {

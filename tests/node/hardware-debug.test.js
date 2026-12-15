@@ -3,8 +3,10 @@ import { describe, it } from 'node:test';
 import { createBluetoothAdapter } from '../../agent/adapters/bluetooth-adapter.js';
 import {
   collectBleDiagnostics,
+  extractKeyCode,
   formatBleDiagLines,
   formatSessionDebugLines,
+  isTempleSwipeCode,
 } from '../../agent/lib/hardware-debug.js';
 import { BleHeartRateSource } from '../../agent/lib/ble-heart-rate-source.js';
 import { MockHeartRateSource } from '../../agent/lib/mock-heart-rate-source.js';
@@ -45,6 +47,18 @@ describe('hardware-debug diagnostics', () => {
     assert.equal(diag.availability, true);
     assert.equal(diag.rememberedDevices, 2);
     assert.ok(formatBleDiagLines(diag).join('\n').includes('present'));
+  });
+
+  it('recognizes temple swipe codes for DBG toggle (not Back/Enter/GlobalHook)', () => {
+    assert.equal(isTempleSwipeCode('ArrowUp'), true);
+    assert.equal(isTempleSwipeCode('ArrowDown'), true);
+    assert.equal(isTempleSwipeCode('ArrowLeft'), true);
+    assert.equal(isTempleSwipeCode('swipe-up'), true);
+    assert.equal(isTempleSwipeCode('Enter'), false);
+    assert.equal(isTempleSwipeCode('Backspace'), false);
+    assert.equal(isTempleSwipeCode('GlobalHook'), false);
+    assert.equal(extractKeyCode({ code: 'ArrowDown' }), 'ArrowDown');
+    assert.equal(extractKeyCode({ detail: { code: 'Enter' } }), 'Enter');
   });
 
   it('formats session debug counters', () => {

@@ -67,6 +67,11 @@ export default {
       /* storage may be limited in Simulator */
     }
 
+    // Abort / display-off / unload must never speak a wellness summary.
+    if (summary?.aborted || summary?.reason === 'display_off' || summary?.reason === 'page_unload') {
+      this.setData({ ttsStatus: '' });
+      return;
+    }
     const tts = createTtsAdapter();
     const speech = buildSummarySpeech(summary);
     if (tts.available()) {

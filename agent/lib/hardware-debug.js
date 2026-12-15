@@ -1,6 +1,10 @@
 /**
  * Wireless-only hardware diagnostics for glasses bring-up without adb/logcat.
  * HUD-facing lines + structured snapshots (injectable adapters for Node tests).
+ *
+ * Temple toggle: glasses have no touchscreen — DBG chip bindtap is unusable.
+ * Use temple **swipe** (ArrowUp/Down/Left/Right). Never map GlobalHook or
+ * Backspace (double-tap Back/exit must reach the host).
  */
 import {
   AIUI_RUNTIME_TARGET,
@@ -8,6 +12,37 @@ import {
   H10_MIN_FIRMWARE,
 } from './constants.js';
 import { createBluetoothAdapter } from '../adapters/bluetooth-adapter.js';
+
+/** Debounce for swipe multi-fire (AIUI can emit several Arrow* per gesture). */
+export const TEMPLE_SWIPE_DEBOUNCE_MS = 300;
+
+/**
+ * @param {any} event
+ * @returns {string}
+ */
+export function extractKeyCode(event) {
+  return String(event?.code || event?.key || event?.detail?.code || '');
+}
+
+/**
+ * Temple forward/back swipe → direction keys (official AIUI: ArrowUp/Down;
+ * some hosts also map Left/Right). Not Enter, Backspace, or GlobalHook.
+ * @param {string} code
+ * @returns {boolean}
+ */
+export function isTempleSwipeCode(code) {
+  if (!code) return false;
+  const c = String(code);
+  if (
+    c === 'ArrowUp' ||
+    c === 'ArrowDown' ||
+    c === 'ArrowLeft' ||
+    c === 'ArrowRight'
+  ) {
+    return true;
+  }
+  return /^(arrow|swipe|slide)[-_]?(up|down|left|right)$/i.test(c);
+}
 
 /**
  * @param {{
