@@ -156,7 +156,8 @@ Fallback demo order remains: Glasses+H10 → Glasses+mock → Simulator+mock.
 | On-device AIUI engine | **0.21.1-RC.20261207115832** — repo/Studio primary target was **0.20.1**; treat as **runtime skew** — package in Studio with engine that matches glasses if listed, else keep 0.20.1 and watch for install/compat errors |
 | USB / ADB | **BLOCKED** — **no 5-pin data cable** (3-pin charge only) |
 | Capture plan | Wireless-only: Studio package → Hi Rokid update; HUD **DBG**; over-shoulder if needed |
-| Studio package build id | _pending_ |
+| Simulator demo (2.2) | **PASS (2026-12-15 ~12:35 AM PT)** — `page-session` with updating HR, RMSSD, pacer after Use demo signal (page-sensor jump / temple path) |
+| Studio package build id | _pending_ (Nate starting 2.3) |
 | Glasses firmware | see system version above |
 | H10 firmware | _pending_ (≥4.0.4 required) |
 | Polar app quit before pair? | _pending_ |
