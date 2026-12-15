@@ -25,8 +25,8 @@ Built on prior View Vitality work where relevant (e.g. Polar H10 BLE experience 
 | **1** | Mock HR + Simulator agent + replay CLI + tests | On `main` (`84cc18d`) |
 | **2** | Midpoint WIP (docs, Simulator demo path, TESTING) | PR stack base |
 | **3** | Glasses synthetic adapters + packaging + device TESTING | PR stack |
-| **4** | H10 BLE + packet replay + HARDWARE-BRINGUP | This branch / open PR |
-| **5** | Submission prep (no upload) | Follow-on |
+| **4** | H10 BLE + packet replay + HARDWARE-BRINGUP | PR stack |
+| **5** | Submission prep (shot list, pitch stubs, checklists — **no upload**) | This branch / open PR |
 
 Simulator has **no Bluetooth** — use **Use demo signal** on the Sensor page.  
 Midpoint checklist: [docs/midpoint-wip.md](docs/midpoint-wip.md) · Deadline **Thu Dec 17, 2026, 7:00 PM PT**.
@@ -72,6 +72,7 @@ docs/                  # plan, digest, decisions/
 - [docs/midpoint-wip.md](docs/midpoint-wip.md) — Dec 17 check-in notes (Nate submits form)
 - [docs/lifecycle-dim-assumptions.md](docs/lifecycle-dim-assumptions.md) — glasses lifecycle / dim (UNVERIFIED)
 - [docs/HARDWARE-BRINGUP.md](docs/HARDWARE-BRINGUP.md) — day-one mock→real, H10, logs, risks
+- [docs/submission/](docs/submission/) — Dec 20 shot list, pitch stubs, store media notes, checklist
 - [docs/decisions/](docs/decisions/) — approved numbers & env ADR
 - [docs/hrv-breathing-coach.plan.md](docs/hrv-breathing-coach.plan.md)
 - [docs/docs-digest.md](docs/docs-digest.md)
