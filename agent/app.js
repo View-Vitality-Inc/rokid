@@ -7,6 +7,8 @@ export default {
     /** 'mock' | 'ble' — Phase 1 defaults to mock */
     sourceMode: 'mock',
     mockScenario: 'responder',
+    /** Web Bluetooth device from Connect Pair (user-gesture requestDevice). */
+    bleDevice: null,
     lastSummary: null,
   },
   onLaunch() {

@@ -196,4 +196,73 @@ describe('BleHeartRateSource ingest + reconnect', () => {
     assert.equal(src.getState(), ConnectionStates.ERROR);
     assert.ok(connectFails >= 2);
   });
+
+  it('does not reconnect-loop when requestDevice fails (no device / no gesture)', async () => {
+    let requestCount = 0;
+    const timers = [];
+    const bluetooth = {
+      requestDevice: async () => {
+        requestCount += 1;
+        throw new Error('unknown error');
+      },
+    };
+    const src = new BleHeartRateSource({
+      bluetooth,
+      schedule: (fn, ms) => {
+        const id = { fn, due: ms };
+        timers.push(id);
+        return id;
+      },
+      clearSchedule: (id) => {
+        const i = timers.indexOf(id);
+        if (i >= 0) timers.splice(i, 1);
+      },
+      reconnectBackoffMs: [10, 10, 10, 10, 10],
+      maxReconnectAttempts: 5,
+    });
+    await assert.rejects(() => src.connect(), /unknown error/);
+    assert.equal(src.getState(), ConnectionStates.ERROR);
+    assert.equal(requestCount, 1);
+    assert.equal(timers.length, 0);
+    assert.equal(src.getDebugSnapshot().reconnectAttempt, 0);
+  });
+
+  it('uses pre-picked device without requestDevice (Connect gesture path)', async () => {
+    let requestCount = 0;
+    const characteristic = {
+      listeners: new Set(),
+      addEventListener(_e, cb) {
+        this.listeners.add(cb);
+      },
+      removeEventListener(_e, cb) {
+        this.listeners.delete(cb);
+      },
+      async startNotifications() {},
+    };
+    const service = { getCharacteristic: async () => characteristic };
+    const gatt = {
+      connected: true,
+      connect: async () => gatt,
+      getPrimaryService: async () => service,
+    };
+    const device = {
+      gatt,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const bluetooth = {
+      requestDevice: async () => {
+        requestCount += 1;
+        return device;
+      },
+    };
+    const src = new BleHeartRateSource({
+      bluetooth,
+      device,
+      allowPicker: false,
+    });
+    await src.connect();
+    assert.equal(src.getState(), ConnectionStates.CONNECTED);
+    assert.equal(requestCount, 0);
+  });
 });

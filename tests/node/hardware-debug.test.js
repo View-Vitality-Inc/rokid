@@ -29,7 +29,8 @@ describe('hardware-debug diagnostics', () => {
     assert.equal(diag.availability, false);
     const lines = formatBleDiagLines(diag);
     assert.ok(lines.some((l) => /MISSING/.test(l)));
-    assert.ok(lines.some((l) => /permission/i.test(l)));
+    assert.ok(lines.some((l) => /perm:/i.test(l)));
+    assert.ok(lines.some((l) => /AIUI/.test(l)));
   });
 
   it('reports ready API + availability + remembered devices', async () => {

@@ -134,25 +134,23 @@ export async function collectBleDiagnostics(opts = {}) {
  * @returns {string[]}
  */
 export function formatBleDiagLines(diag) {
+  // Keep lines short — 480px HUD truncates long "AIUI target …" tails.
   const lines = [
-    `nav.bluetooth: ${diag.apiPresent ? 'present' : 'MISSING'}`,
-    `classify: ${diag.classify}`,
-    `requestDevice: ${diag.requestDevice ? 'yes' : 'no'}`,
-    `getAvailability: ${
+    `bt: ${diag.apiPresent ? 'present' : 'MISSING'} · ${diag.classify}`,
+    `reqDev: ${diag.requestDevice ? 'yes' : 'no'} · avail: ${
       diag.availabilityError
         ? `err ${diag.availabilityError}`
         : String(diag.availability)
     }`,
-    `BT permission: ${diag.permissionStatus}`,
-    `remembered devices: ${
+    `perm: ${diag.permissionStatus}`,
+    `remembered: ${
       diag.rememberedError
         ? `err ${diag.rememberedError}`
         : diag.rememberedDevices == null
           ? '—'
           : String(diag.rememberedDevices)
     }`,
-    `H10 fw need ≥ ${diag.h10MinFirmware}`,
-    `AIUI target ${diag.runtimeTarget}`,
+    `H10≥${diag.h10MinFirmware} · AIUI ${diag.runtimeTarget}`,
   ];
   return lines;
 }

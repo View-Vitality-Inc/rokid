@@ -119,11 +119,18 @@ export default {
     this.setData({ status: 'connected', statusLabel: 'Connected (demo)' });
     wx.navigateTo({ url: '/pages/session/index?mode=mock' });
   },
-  pairSensor() {
+  /**
+   * requestDevice MUST run here under temple Enter (user gesture).
+   * Session must not call the picker — that caused reconnect#5 + QuickJS unknown.
+   */
+  async pairSensor() {
     const platform = createPlatform();
     const app = getApp();
     if (!platform.bluetooth.available()) {
-      if (app?.globalData) app.globalData.sourceMode = 'mock';
+      if (app?.globalData) {
+        app.globalData.sourceMode = 'mock';
+        app.globalData.bleDevice = null;
+      }
       this.setData({
         status: 'error',
         statusLabel: 'BLE unavailable here',
@@ -134,9 +141,27 @@ export default {
       this.refreshDebug();
       return;
     }
-    if (app?.globalData) app.globalData.sourceMode = 'ble';
-    this.setData({ status: 'connecting', statusLabel: 'Connecting (H10)…' });
-    wx.navigateTo({ url: '/pages/session/index?mode=ble' });
+    this.setData({ status: 'connecting', statusLabel: 'Pick H10…' });
+    try {
+      const device = await platform.bluetooth.requestDevice();
+      if (app?.globalData) {
+        app.globalData.sourceMode = 'ble';
+        app.globalData.bleDevice = device;
+      }
+      this.setData({ status: 'connecting', statusLabel: 'Connecting (H10)…' });
+      wx.navigateTo({ url: '/pages/session/index?mode=ble' });
+    } catch (err) {
+      if (app?.globalData) app.globalData.bleDevice = null;
+      this.setData({
+        status: 'error',
+        statusLabel: 'Pair failed',
+        bleNote:
+          'requestDevice: ' +
+          String(err?.message || err) +
+          ' — quit Polar app, wear moist H10, HUD bright; filter=Polar*|0x180D (no MAC). Retry PAIR Enter'
+      });
+      this.refreshDebug();
+    }
   },
   cycleScenario() {
     const list = this.data.scenarios;
@@ -226,6 +251,7 @@ export default {
   box-sizing: border-box;
   background: #000;
   color: #40ff5e;
+  overflow-y: auto;
 }
 .heading {
   font-size: 18px;
@@ -290,11 +316,14 @@ export default {
   color: rgba(64, 255, 94, 0.4);
 }
 .debug {
-  margin-top: 10px;
-  font-size: 10px;
-  line-height: 1.35;
+  margin-top: 8px;
+  font-size: 9px;
+  line-height: 1.3;
   color: rgba(64, 255, 94, 0.55);
   white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 110px;
+  overflow-y: auto;
 }
 .note {
   margin-top: 10px;
