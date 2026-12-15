@@ -157,7 +157,8 @@ Fallback demo order remains: Glasses+H10 → Glasses+mock → Simulator+mock.
 | USB / ADB | **BLOCKED** — **no 5-pin data cable** (3-pin charge only) |
 | Capture plan | Wireless-only: Studio package → Hi Rokid update; HUD **DBG**; over-shoulder if needed |
 | Simulator demo (2.2) | **PASS (2026-12-15 ~12:35 AM PT)** — `page-session` with updating HR, RMSSD, pacer after Use demo signal (page-sensor jump / temple path) |
-| Studio package build id | _pending_ (Nate starting 2.3) |
+| Studio package build id | **`8361e59b88374edc8c323a3bbff6c7e9-1797324063241.aix`** (~26.01 KB; Package & Save 2.3 PASS; no engine picker) |
+| Step 2.4 status | In progress — Update glasses resource → open Breath Coach |
 | Glasses firmware | see system version above |
 | H10 firmware | _pending_ (≥4.0.4 required) |
 | Polar app quit before pair? | _pending_ |
