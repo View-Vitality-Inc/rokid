@@ -3,8 +3,15 @@ import { describe, it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BleHeartRateSource } from '../../agent/lib/ble-heart-rate-source.js';
+import {
+  BleHeartRateSource,
+  isPermanentGattServiceError,
+  uuidLooksLikeHrService,
+} from '../../agent/lib/ble-heart-rate-source.js';
 import { ConnectionStates } from '../../agent/lib/heart-rate-source.js';
+import {
+  HR_SERVICE_UUID,
+} from '../../agent/adapters/bluetooth-adapter.js';
 import {
   encodeHrMeasurement,
   hexToBytes,
@@ -111,6 +118,7 @@ describe('BleHeartRateSource ingest + reconnect', () => {
     const src = new BleHeartRateSource({
       bluetooth,
       now: () => now,
+      postConnectSettleMs: 0,
       schedule: (fn, ms) => {
         const id = { fn, due: now + ms };
         timers.push(id);
@@ -171,6 +179,7 @@ describe('BleHeartRateSource ingest + reconnect', () => {
     const src = new BleHeartRateSource({
       bluetooth,
       now: () => now,
+      postConnectSettleMs: 0,
       schedule: (fn, ms) => {
         const id = { fn, due: now + ms };
         timers.push(id);
@@ -260,9 +269,98 @@ describe('BleHeartRateSource ingest + reconnect', () => {
       bluetooth,
       device,
       allowPicker: false,
+      postConnectSettleMs: 0,
     });
     await src.connect();
     assert.equal(src.getState(), ConnectionStates.CONNECTED);
     assert.equal(requestCount, 0);
+  });
+
+  it('resolves HR via getPrimaryServices when getPrimaryService fails', async () => {
+    const characteristic = {
+      listeners: new Set(),
+      addEventListener(_e, cb) {
+        this.listeners.add(cb);
+      },
+      removeEventListener(_e, cb) {
+        this.listeners.delete(cb);
+      },
+      async startNotifications() {},
+    };
+    const hrService = {
+      uuid: HR_SERVICE_UUID,
+      getCharacteristic: async () => characteristic,
+    };
+    const gatt = {
+      connected: true,
+      connect: async () => gatt,
+      getPrimaryService: async () => {
+        throw Object.assign(new Error('not found'), { name: 'NotFoundError' });
+      },
+      getPrimaryServices: async () => [hrService],
+    };
+    const device = {
+      gatt,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const src = new BleHeartRateSource({
+      bluetooth: { requestDevice: async () => device },
+      device,
+      allowPicker: false,
+      postConnectSettleMs: 0,
+    });
+    await src.connect();
+    assert.equal(src.getState(), ConnectionStates.CONNECTED);
+  });
+
+  it('does not reconnect on permanent HR service NotFound', async () => {
+    const timers = [];
+    const gatt = {
+      connected: true,
+      connect: async () => gatt,
+      getPrimaryService: async () => {
+        throw Object.assign(new Error('GATT Error: NotFoundError'), {
+          name: 'NotFoundError',
+        });
+      },
+      getPrimaryServices: async () => [],
+    };
+    const device = {
+      gatt,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const src = new BleHeartRateSource({
+      bluetooth: { requestDevice: async () => device },
+      device,
+      allowPicker: false,
+      postConnectSettleMs: 0,
+      schedule: (fn, ms) => {
+        const id = { fn, due: ms };
+        timers.push(id);
+        return id;
+      },
+      clearSchedule: (id) => {
+        const i = timers.indexOf(id);
+        if (i >= 0) timers.splice(i, 1);
+      },
+      reconnectBackoffMs: [10, 10, 10, 10, 10],
+      maxReconnectAttempts: 5,
+    });
+    await assert.rejects(() => src.connect(), /0x180D/);
+    assert.equal(src.getState(), ConnectionStates.ERROR);
+    assert.equal(timers.length, 0);
+    assert.equal(src.getDebugSnapshot().reconnectAttempt, 0);
+    assert.ok(isPermanentGattServiceError({ code: 'HR_SERVICE_MISSING' }));
+  });
+});
+
+describe('HR UUID helpers', () => {
+  it('recognizes 180d forms', () => {
+    assert.equal(uuidLooksLikeHrService(HR_SERVICE_UUID), true);
+    assert.equal(uuidLooksLikeHrService('180d'), true);
+    assert.equal(uuidLooksLikeHrService('0000180D-0000-1000-8000-00805F9B34FB'), true);
+    assert.equal(uuidLooksLikeHrService('battery_service'), false);
   });
 });

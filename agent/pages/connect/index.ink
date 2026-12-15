@@ -158,7 +158,7 @@ export default {
         bleNote:
           'requestDevice: ' +
           String(err?.message || err) +
-          ' — quit Polar app, wear moist H10, HUD bright; filter=Polar*|0x180D (no MAC). Retry PAIR Enter'
+          ' — quit Polar app, wear moist H10, HUD bright; filter=Polar H10|0x180D (no MAC). Retry PAIR Enter'
       });
       this.refreshDebug();
     }
