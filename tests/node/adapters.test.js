@@ -22,7 +22,7 @@ describe('createBluetoothAdapter', () => {
     await assert.rejects(() => ble.requestDevice(), (err) => err.code === 'BLE_UNAVAILABLE');
   });
 
-  it('forwards requestDevice with Polar namePrefix + HR filters (no MAC/ID)', async () => {
+  it('forwards requestDevice with AIUI name|services filters (no namePrefix/MAC)', async () => {
     const calls = [];
     const ble = createBluetoothAdapter({
       bluetooth: {
@@ -35,7 +35,8 @@ describe('createBluetoothAdapter', () => {
     assert.equal(ble.classify(), 'ready');
     const device = await ble.requestDevice();
     assert.equal(device.id, 'fake');
-    assert.ok(calls[0].filters.some((f) => f.namePrefix === 'Polar'));
+    assert.equal(calls[0].filters.every((f) => !f.namePrefix), true);
+    assert.ok(calls[0].filters.some((f) => f.name === 'Polar H10'));
     assert.ok(calls[0].filters.some((f) => f.services?.includes(HR_SERVICE_ALIAS)));
     assert.ok(calls[0].optionalServices?.length >= 1);
     assert.equal(calls[0].filters.every((f) => !f.id && !f.address && !f.deviceId), true);

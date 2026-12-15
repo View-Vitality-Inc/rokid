@@ -13,6 +13,34 @@ export const HR_MEASUREMENT = HR_MEASUREMENT_UUID;
 /** Default reconnect schedule (ms). Dual-BLE assumption: firmware ≥4.0.4. */
 export const DEFAULT_RECONNECT_BACKOFF_MS = Object.freeze([500, 1000, 2000, 4000, 8000]);
 
+function normalizeBleUuid(uuid) {
+  return String(uuid || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^0-9a-f]/g, '');
+}
+
+/** Match full 128-bit, 16-bit 180d, or alias. */
+export function uuidLooksLikeHrService(uuid) {
+  const n = normalizeBleUuid(uuid);
+  if (!n) return false;
+  if (n === 'heartrate' || n === HR_SERVICE_ALIAS) return true;
+  if (n === '180d' || n.endsWith('180d')) return true;
+  return n === normalizeBleUuid(HR_SERVICE_UUID);
+}
+
+/** Permanent grant/lookup failures — do not backoff-reconnect. */
+export function isPermanentGattServiceError(err) {
+  if (!err) return false;
+  if (err.code === 'HR_SERVICE_MISSING') return true;
+  const name = String(err.name || '');
+  if (name === 'NotFoundError' || name === 'SecurityError') return true;
+  const msg = String(err.message || err);
+  return /HR service 0x180D|NotFoundError|SecurityError|optionalServices|not found\/granted/i.test(
+    msg,
+  );
+}
+
 /**
  * Polar H10 (or any HRM) over AIUI Web Bluetooth Heart Rate Service.
  * Injectable bluetooth adapter; reconnect with exponential backoff.
@@ -29,6 +57,7 @@ export class BleHeartRateSource {
    *   maxReconnectAttempts?: number,
    *   device?: any,
    *   allowPicker?: boolean,
+   *   postConnectSettleMs?: number,
    * }} [opts]
    */
   constructor(opts = {}) {
@@ -41,6 +70,8 @@ export class BleHeartRateSource {
     this.reconnectBackoffMs = opts.reconnectBackoffMs || [...DEFAULT_RECONNECT_BACKOFF_MS];
     this.maxReconnectAttempts =
       opts.maxReconnectAttempts ?? this.reconnectBackoffMs.length;
+    /** Brief pause after gatt.connect before primary-service lookup (AIUI race). */
+    this._postConnectSettleMs = opts.postConnectSettleMs ?? 100;
     this._emitter = new Emitter();
     this._state = ConnectionStates.IDLE;
     this._lastSample = null;
@@ -169,12 +200,10 @@ export class BleHeartRateSource {
 
       this._setState(ConnectionStates.CONNECTING);
       this._server = await this._device.gatt.connect();
-      let service;
-      try {
-        service = await this._server.getPrimaryService(HR_SERVICE_ALIAS);
-      } catch {
-        service = await this._server.getPrimaryService(HR_SERVICE_UUID);
+      if (this._postConnectSettleMs > 0) {
+        await this._delay(this._postConnectSettleMs);
       }
+      const service = await this._resolveHrService(this._server);
       this._characteristic = await service.getCharacteristic(HR_MEASUREMENT_UUID);
       this._onValue = (event) => {
         const value = event?.target?.value;
@@ -189,9 +218,11 @@ export class BleHeartRateSource {
       this._lastError = String(err?.message || err);
       // Reconnect only after a device was picked (GATT drop / transient).
       // Never loop requestDevice without a user gesture (QuickJS "unknown error" on glasses).
+      // Never retry permanent service NotFound/Security (nRF sees 0x180D; fix filters/grants).
       if (
         this._wantConnected &&
         this._device &&
+        !isPermanentGattServiceError(err) &&
         this._reconnectAttempt < this.maxReconnectAttempts
       ) {
         this._scheduleReconnect();
@@ -200,6 +231,51 @@ export class BleHeartRateSource {
       this._setState(ConnectionStates.ERROR);
       throw err;
     }
+  }
+
+  _delay(ms) {
+    return new Promise((resolve) => {
+      this.schedule(resolve, ms);
+    });
+  }
+
+  /**
+   * AIUI samples use full 0x180D UUID first. Fall back to alias, then enumerate
+   * (nRF-style) so UUID normalization / discovery races still resolve.
+   * @param {BluetoothRemoteGATTServer} server
+   */
+  async _resolveHrService(server) {
+    const attempts = [];
+    for (const id of [HR_SERVICE_UUID, HR_SERVICE_ALIAS]) {
+      try {
+        return await server.getPrimaryService(id);
+      } catch (err) {
+        attempts.push(`${id}: ${err?.name || ''} ${err?.message || err}`);
+      }
+    }
+
+    if (typeof server.getPrimaryServices === 'function') {
+      try {
+        const all = await server.getPrimaryServices();
+        const found = (all || []).find((svc) => uuidLooksLikeHrService(svc?.uuid));
+        if (found) return found;
+        const listed = (all || [])
+          .map((s) => String(s?.uuid || '?'))
+          .join(', ');
+        attempts.push(`getPrimaryServices: [${listed || 'none'}]`);
+      } catch (err) {
+        attempts.push(`getPrimaryServices: ${err?.name || ''} ${err?.message || err}`);
+      }
+    }
+
+    const err = Object.assign(
+      new Error(
+        'HR service 0x180D not found/granted (nRF sees Heart Rate — check AIUI filters/optionalServices). ' +
+          attempts.join(' | '),
+      ),
+      { name: 'NotFoundError', code: 'HR_SERVICE_MISSING' },
+    );
+    throw err;
   }
 
   _bindDisconnect(device) {

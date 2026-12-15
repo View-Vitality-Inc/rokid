@@ -58,10 +58,10 @@ export function createBluetoothAdapter(opts = {}) {
     },
 
     /**
-     * Default filters: Polar namePrefix OR HR service in advertisement.
-     * No MAC/address/ID filter. namePrefix is required in practice — H10 often
-     * omits 0x180D from ads when already bonded / dual-BLE; services-only then
-     * yields an empty chooser → requestDevice reject ("Pair failed").
+     * Default filters (AIUI schema: name | services — no namePrefix).
+     * No MAC/address/ID filter. H10 often omits 0x180D from ads when bonded /
+     * dual-BLE; services-only then yields an empty chooser. Keep exact
+     * `name: 'Polar H10'` as an OR branch so the device still appears.
      * HR/Battery must be in optionalServices when matching by name only (MDN).
      * @param {object} [options]
      */
@@ -75,9 +75,9 @@ export function createBluetoothAdapter(opts = {}) {
       }
       return bluetooth.requestDevice({
         filters: options.filters || [
-          { namePrefix: 'Polar' },
-          { services: [HR_SERVICE_ALIAS] },
           { services: [HR_SERVICE_UUID] },
+          { services: [HR_SERVICE_ALIAS] },
+          { name: 'Polar H10' },
         ],
         optionalServices:
           options.optionalServices || [
