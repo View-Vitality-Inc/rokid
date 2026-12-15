@@ -39,8 +39,8 @@ Expected: all green. `e2e:timing` uses a **virtual clock** (full baseline+paced 
 | 4 | Glasses: still **Use demo signal** first; open Connect **DBG** | HUD + TTS/ASR matrix; BLE diagnostic lines |
 | 5 | H10 firmware **≥ 4.0.4** (dual BLE) | Check Polar app — **do not factory-reset without Nate** |
 | 6 | Moisten electrodes; wear strap; **quit Polar app** if it holds exclusive BLE | **UNVERIFIED** interaction |
-| 7 | Glasses Connect → **Pair sensor** (user gesture while HUD bright) | `requestDevice` picker / connect |
-| 8 | Notifications on `0x2A37`; Session **DBG** for counters | Live HR + RR → RMSSD non-null within ~60s |
+| 7 | Glasses Connect → swipe **PAIR** → **Enter** while HUD bright | `requestDevice` **on Connect** (gesture); then Session GATT |
+| 8 | Notifications on `0x2A37`; Session **DBG** for counters | Live HR + RR → RMSSD non-null within ~60s; no reconnect# without device |
 
 Code path: `createBluetoothAdapter` → `BleHeartRateSource` (reconnect backoff 0.5→8s). Pages keep tap fallbacks.
 

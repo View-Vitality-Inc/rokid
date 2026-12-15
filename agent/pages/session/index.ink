@@ -50,11 +50,16 @@ export default {
     const app = getApp();
     const mode = app?.globalData?.sourceMode || 'mock';
     const scenario = app?.globalData?.mockScenario || 'responder';
+    const bleDevice = app?.globalData?.bleDevice || null;
+    if (app?.globalData) app.globalData.bleDevice = null;
     this._mode = mode;
     this._lastError = null;
     const source =
       mode === 'ble'
-        ? new BleHeartRateSource()
+        ? new BleHeartRateSource({
+            device: bleDevice,
+            allowPicker: false
+          })
         : new MockHeartRateSource({ scenario });
     this._source = source;
     const self = this;
@@ -347,10 +352,13 @@ export default {
 }
 .debug {
   margin-top: 6px;
-  font-size: 10px;
+  font-size: 9px;
   line-height: 1.3;
   color: rgba(64, 255, 94, 0.55);
   white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 90px;
+  overflow-y: auto;
 }
 .controls {
   margin-top: 12px;

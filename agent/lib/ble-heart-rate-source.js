@@ -27,6 +27,8 @@ export class BleHeartRateSource {
    *   clearSchedule?: (id: any) => void,
    *   reconnectBackoffMs?: number[],
    *   maxReconnectAttempts?: number,
+   *   device?: any,
+   *   allowPicker?: boolean,
    * }} [opts]
    */
   constructor(opts = {}) {
@@ -39,11 +41,12 @@ export class BleHeartRateSource {
     this.reconnectBackoffMs = opts.reconnectBackoffMs || [...DEFAULT_RECONNECT_BACKOFF_MS];
     this.maxReconnectAttempts =
       opts.maxReconnectAttempts ?? this.reconnectBackoffMs.length;
-
     this._emitter = new Emitter();
     this._state = ConnectionStates.IDLE;
     this._lastSample = null;
-    this._device = null;
+    this._device = opts.device || null;
+    /** Session path sets false — requestDevice must run under Connect user gesture. */
+    this._allowPicker = opts.allowPicker ?? !this._device;
     this._server = null;
     this._characteristic = null;
     this._onValue = null;
@@ -55,6 +58,7 @@ export class BleHeartRateSource {
     this._parseErrors = 0;
     this._lastError = null;
     this._sampleCount = 0;
+    if (this._device) this._bindDisconnect(this._device);
   }
 
   getState() {
@@ -152,6 +156,13 @@ export class BleHeartRateSource {
 
     try {
       if (!this._device) {
+        if (!this._allowPicker) {
+          this._lastError =
+            'No BLE device. Connect: swipe to PAIR, Enter while HUD bright.';
+          this._setState(ConnectionStates.ERROR);
+          throw new Error(this._lastError);
+        }
+        // requestDevice requires a fresh user gesture — do this on Connect, not here.
         this._device = await this._ble.requestDevice(this._connectOptions);
         this._bindDisconnect(this._device);
       }
@@ -176,7 +187,13 @@ export class BleHeartRateSource {
       this._setState(ConnectionStates.CONNECTED);
     } catch (err) {
       this._lastError = String(err?.message || err);
-      if (this._wantConnected && this._reconnectAttempt < this.maxReconnectAttempts) {
+      // Reconnect only after a device was picked (GATT drop / transient).
+      // Never loop requestDevice without a user gesture (QuickJS "unknown error" on glasses).
+      if (
+        this._wantConnected &&
+        this._device &&
+        this._reconnectAttempt < this.maxReconnectAttempts
+      ) {
         this._scheduleReconnect();
         return;
       }
