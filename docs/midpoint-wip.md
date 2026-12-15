@@ -19,8 +19,11 @@ Agents do **not** submit the form or upload media.
 ## Demo path (Simulator — no Bluetooth)
 
 1. Import `agent/` into [AIUI Studio Global](https://aiui-global.rokid.com/) (runtime **0.20.1**).
-2. Open Simulator.
-3. **Home** → Start session.
+2. Open Simulator (Preview).
+3. **Home** → Start session — if mouse click does nothing, either:
+   - Temple panel **single-click** (maps to confirm), **or**
+   - Jump the Simulator page list to **page-sensor**, then **Use demo signal**.
+   (Temple **double-click** is Back — avoid it.)
 4. **Sensor** → leave scenario `responder` (or cycle) → **Use demo signal** (primary CTA).
 5. Watch baseline (60s unpaced) → paced (4s/6s at 6.0/min, adapts) → Summary + TTS if available.
 6. Optional headless proof for judges/reviewers: `npm test && npm run replay:all`.

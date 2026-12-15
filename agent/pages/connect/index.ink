@@ -116,6 +116,26 @@ export default {
   },
   backHome() {
     wx.navigateBack({ delta: 1 });
+  },
+  onVoiceWakeup(event) {
+    try {
+      event?.preventDefault?.();
+    } catch {
+      /* ignore */
+    }
+    this.useDemo();
+  },
+  /** Temple single-click / Enter → Use demo signal (primary Simulator path). */
+  onKeyUp(event) {
+    const code = event?.code || event?.key || event?.detail?.code || '';
+    if (
+      code === 'Enter' ||
+      code === 'enter' ||
+      code === 'GlobalHook' ||
+      code === 'Space'
+    ) {
+      this.useDemo();
+    }
   }
 };
 </script>

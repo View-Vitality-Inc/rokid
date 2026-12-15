@@ -25,18 +25,39 @@ export default {
   startSession() {
     wx.navigateTo({ url: '/pages/connect/index' });
   },
-  onVoiceWakeup() {
-    // Temple / wake fallback path — Simulator support UNVERIFIED
+  onVoiceWakeup(event) {
+    try {
+      event?.preventDefault?.();
+    } catch {
+      /* ignore */
+    }
+    this.startSession();
+  },
+  /**
+   * Glasses / Simulator temple path: single-click → Enter or GlobalHook.
+   * Mouse bindtap is unreliable in Studio Simulator — prefer temple or page list.
+   */
+  onKeyUp(event) {
+    const code = event?.code || event?.key || event?.detail?.code || '';
+    if (
+      code === 'Enter' ||
+      code === 'enter' ||
+      code === 'GlobalHook' ||
+      code === 'Space'
+    ) {
+      this.startSession();
+    }
   },
   handleKey(e) {
-    // Enter / confirm → start
-    const key = e?.key || e?.detail?.key;
-    if (key === 'Enter' || key === 'enter') this.startSession();
+    const key = e?.key || e?.detail?.key || e?.code;
+    if (key === 'Enter' || key === 'enter' || key === 'GlobalHook') {
+      this.startSession();
+    }
   }
 };
 </script>
 
-<page class="page" bindkeyup="handleKey">
+<page class="page" bindkeyup="handleKey" bindtap="startSession">
   <view class="row brand">
     <text class="title">{{title}}</text>
     <text class="badge">mock</text>
@@ -45,9 +66,9 @@ export default {
   <text class="hint">{{mockHint}}</text>
   <text class="flow">{{flowHint}}</text>
   <view class="cta" bindtap="startSession">
-    <text class="cta-text">Start session</text>
+    <text class="cta-text" bindtap="startSession">Start session</text>
   </view>
-  <text class="voice">Voice: “start a reset” · Tap: confirm</text>
+  <text class="voice">Voice: “start a reset” · Temple single-click / Enter → Sensor</text>
   <text class="disclaimer">{{disclaimer}}</text>
 </page>
 
