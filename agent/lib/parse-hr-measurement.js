@@ -68,30 +68,70 @@ function toDataView(input) {
 }
 
 /**
- * Encode a sample as a 0x2A37 payload (uint8 HR + RR intervals).
- * Used by MockHeartRateSource so mock and BLE share the same parser path.
+ * Encode a sample as a 0x2A37 payload.
+ * Used by MockHeartRateSource / fixtures so mock and BLE share the parser path.
  *
- * @param {{ hrBpm: number, rrMs?: number[], contact?: boolean|null }} sample
+ * @param {{
+ *   hrBpm: number,
+ *   rrMs?: number[],
+ *   contact?: boolean|null,
+ *   energyExpended?: number|null,
+ *   hr16?: boolean,
+ *   includeRr?: boolean,
+ * }} sample
  * @returns {Uint8Array}
  */
 export function encodeHrMeasurement(sample) {
   const rrMs = sample.rrMs || [];
   const contact = sample.contact;
-  let flags = 0x10; // RR present
+  const includeRr = sample.includeRr !== false && rrMs.length > 0;
+  const hr16 = Boolean(sample.hr16) || sample.hrBpm > 255;
+  const energy =
+    sample.energyExpended != null && Number.isFinite(sample.energyExpended)
+      ? sample.energyExpended
+      : null;
+
+  let flags = 0;
+  if (hr16) flags |= 0x01;
   if (contact !== null && contact !== undefined) {
-    flags |= 0x04; // contact supported
+    flags |= 0x04;
     if (contact) flags |= 0x02;
   }
+  if (energy != null) flags |= 0x08;
+  if (includeRr) flags |= 0x10;
 
-  const bytes = new Uint8Array(2 + rrMs.length * 2);
-  bytes[0] = flags;
-  bytes[1] = Math.max(0, Math.min(255, Math.round(sample.hrBpm))) & 0xff;
-  let offset = 2;
-  for (const ms of rrMs) {
-    const units = Math.max(0, Math.min(0xffff, Math.round((ms * 1024) / 1000)));
-    bytes[offset] = units & 0xff;
-    bytes[offset + 1] = (units >> 8) & 0xff;
-    offset += 2;
+  const parts = [flags];
+  if (hr16) {
+    const hr = Math.max(0, Math.min(0xffff, Math.round(sample.hrBpm)));
+    parts.push(hr & 0xff, (hr >> 8) & 0xff);
+  } else {
+    parts.push(Math.max(0, Math.min(255, Math.round(sample.hrBpm))) & 0xff);
   }
-  return bytes;
+  if (energy != null) {
+    const e = Math.max(0, Math.min(0xffff, Math.round(energy)));
+    parts.push(e & 0xff, (e >> 8) & 0xff);
+  }
+  if (includeRr) {
+    for (const ms of rrMs) {
+      const units = Math.max(0, Math.min(0xffff, Math.round((ms * 1024) / 1000)));
+      parts.push(units & 0xff, (units >> 8) & 0xff);
+    }
+  }
+  return Uint8Array.from(parts);
+}
+
+/**
+ * Parse a hex string fixture (spaces optional) into Uint8Array.
+ * @param {string} hex
+ */
+export function hexToBytes(hex) {
+  const clean = String(hex).replace(/[^0-9a-fA-F]/g, '');
+  if (clean.length % 2 !== 0) {
+    throw new Error('hex length must be even');
+  }
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
 }

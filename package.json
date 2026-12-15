@@ -11,6 +11,8 @@
     "test": "node --test tests/node/*.test.js",
     "replay": "node sim/replay-cli.js",
     "replay:all": "node sim/replay-cli.js --all",
+    "ble:replay": "node sim/ble-packet-replay.js",
+    "e2e:timing": "node sim/e2e-timing.js",
     "aix:check": "npx aix check ./agent",
     "aix:pack": "npx aix pack ./agent -o ./artifacts/hrv-breathing-coach.aix",
     "aix:ls": "npx aix ls ./artifacts/hrv-breathing-coach.aix"
