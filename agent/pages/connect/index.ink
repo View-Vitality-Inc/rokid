@@ -1,13 +1,17 @@
 <script def>
 {
   "navigationBarTitleText": "Sensor",
-  "description": "Choose demo signal or Polar H10. Simulator has no Bluetooth — use demo."
+  "description": "Choose demo signal or Polar H10. Simulator has no Bluetooth — use demo. Wireless bring-up: DBG shows BLE status without logcat."
 }
 </script>
 
 <script setup>
 import { DISCLAIMER, BLUETOOTH_PERMISSION_STATUS } from '../../lib/constants.js';
 import { createPlatform } from '../../adapters/platform.js';
+import {
+  collectBleDiagnostics,
+  formatBleDiagLines
+} from '../../lib/hardware-debug.js';
 
 const SCENARIO_BLURBS = {
   responder: 'RSA grows near 6/min — best midpoint demo',
@@ -20,7 +24,9 @@ export default {
   data: {
     status: 'idle',
     statusLabel: 'Idle',
-    bleNote: 'Simulator: no Bluetooth. Midpoint: tap Use demo signal.',
+    bleNote: 'Wireless path: Package → Hi Rokid → Update glasses resource.',
+    debugVisible: true,
+    debugText: 'Refreshing BLE diagnostics…',
     disclaimer: DISCLAIMER,
     scenario: 'responder',
     scenarioBlurb: SCENARIO_BLURBS.responder,
@@ -35,21 +41,41 @@ export default {
         scenarioBlurb: SCENARIO_BLURBS[scenario] || ''
       });
     }
+    this.refreshDebug();
+  },
+  async refreshDebug() {
     try {
-      const report = createPlatform().report();
-      const bleLine =
-        'Platform: BLE=' +
-        report.bluetooth +
-        ' · speech=' +
-        report.speech +
-        ' · tts=' +
-        report.tts;
-      this.setData({
-        bleNote: this.data.bleNote + ' · ' + bleLine
+      const platform = createPlatform();
+      const diag = await collectBleDiagnostics({
+        bleAdapter: platform.bluetooth,
+        permissionStatus: BLUETOOTH_PERMISSION_STATUS
       });
-    } catch {
-      /* Simulator / missing APIs — demo path still works */
+      const lines = formatBleDiagLines(diag);
+      const report = platform.report();
+      this.setData({
+        debugText: lines.join('\n'),
+        bleNote:
+          'Platform speech=' +
+          report.speech +
+          ' · tts=' +
+          report.tts +
+          ' · Tap DBG to refresh. Permission constant: ' +
+          BLUETOOTH_PERMISSION_STATUS
+      });
+    } catch (err) {
+      this.setData({
+        debugText: 'diag failed: ' + String(err?.message || err),
+        bleNote: 'Diagnostics failed — demo signal still available.'
+      });
     }
+  },
+  toggleDebug() {
+    if (this.data.debugVisible) {
+      this.setData({ debugVisible: false });
+      return;
+    }
+    this.setData({ debugVisible: true });
+    this.refreshDebug();
   },
   useDemo() {
     const app = getApp();
@@ -69,9 +95,10 @@ export default {
         status: 'error',
         statusLabel: 'BLE unavailable here',
         bleNote:
-          'Use demo signal in Simulator (no Bluetooth). Live H10 needs glasses + firmware ≥4.0.4. Permission: ' +
+          'Use demo signal (Simulator / no navigator.bluetooth). Live H10 needs glasses + firmware ≥4.0.4. Permission: ' +
           BLUETOOTH_PERMISSION_STATUS
       });
+      this.refreshDebug();
       return;
     }
     if (app?.globalData) app.globalData.sourceMode = 'ble';
@@ -89,6 +116,28 @@ export default {
   },
   backHome() {
     wx.navigateBack({ delta: 1 });
+  },
+  onVoiceWakeup(event) {
+    try {
+      event?.preventDefault?.();
+    } catch {
+      /* ignore */
+    }
+    this.useDemo();
+  },
+  /**
+   * Confirm = Enter only (Use demo signal). Never GlobalHook / Backspace —
+   * double-tap must reach host Back so the agent can close.
+   */
+  onKeyUp(event) {
+    const code = event?.code || event?.key || event?.detail?.code || '';
+    if (code === 'Backspace') return;
+    if (code === 'Enter' || code === 'enter') {
+      const now = Date.now();
+      if (this._lastDemoAt && now - this._lastDemoAt < 400) return;
+      this._lastDemoAt = now;
+      this.useDemo();
+    }
   }
 };
 </script>
@@ -103,7 +152,11 @@ export default {
     <view class="btn primary" bindtap="useDemo"><text class="btn-text">Use demo signal</text></view>
     <view class="btn" bindtap="pairSensor"><text class="btn-text">Pair sensor</text></view>
   </view>
-  <view class="link" bindtap="cycleScenario"><text class="link-text">Cycle demo scenario</text></view>
+  <view class="row secondary">
+    <view class="link" bindtap="cycleScenario"><text class="link-text">Cycle demo scenario</text></view>
+    <view class="link" bindtap="toggleDebug"><text class="link-text">DBG</text></view>
+  </view>
+  <text wx:if="{{debugVisible}}" class="debug">{{debugText}}</text>
   <text class="note">{{bleNote}}</text>
   <text class="disclaimer">{{disclaimer}}</text>
 </page>
@@ -142,6 +195,10 @@ export default {
   flex-direction: row;
   gap: 12px;
 }
+.row.secondary {
+  margin-top: 10px;
+  justify-content: space-between;
+}
 .btn {
   padding: 8px 12px;
   border: 1px solid rgba(64, 255, 94, 0.4);
@@ -153,21 +210,25 @@ export default {
 .btn-text {
   font-size: 15px;
 }
-.link {
-  margin-top: 10px;
-}
 .link-text {
   font-size: 13px;
   color: rgba(64, 255, 94, 0.6);
 }
+.debug {
+  margin-top: 10px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: rgba(64, 255, 94, 0.55);
+  white-space: pre-wrap;
+}
 .note {
-  margin-top: 14px;
+  margin-top: 10px;
   font-size: 11px;
   color: rgba(64, 255, 94, 0.4);
   line-height: 1.35;
 }
 .disclaimer {
-  margin-top: 10px;
+  margin-top: 8px;
   font-size: 11px;
   color: rgba(64, 255, 94, 0.4);
 }

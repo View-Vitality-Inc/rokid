@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "Session",
-  "description": "Guided breathing session with live HR/RMSSD and adaptive pacer. Say stop to end."
+  "description": "Guided breathing session with live HR/RMSSD and adaptive pacer. DBG overlay for wireless bring-up without logcat."
 }
 </script>
 
@@ -11,6 +11,7 @@ import { BleHeartRateSource } from '../../lib/ble-heart-rate-source.js';
 import { SessionOrchestrator } from '../../lib/session-orchestrator.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { DISCLAIMER } from '../../lib/constants.js';
+import { formatSessionDebugLines } from '../../lib/hardware-debug.js';
 
 function fmtMs(ms) {
   if (ms == null || !Number.isFinite(ms)) return '--:--';
@@ -35,16 +36,22 @@ export default {
     timingText: 'baseline unpaced',
     leftText: '',
     adaptText: 'last adapt: —',
+    modeLabel: 'mock',
+    debugVisible: false,
+    debugText: '',
     disclaimer: DISCLAIMER
   },
   onLoad() {
     const app = getApp();
     const mode = app?.globalData?.sourceMode || 'mock';
     const scenario = app?.globalData?.mockScenario || 'responder';
+    this._mode = mode;
+    this._lastError = null;
     const source =
       mode === 'ble'
         ? new BleHeartRateSource()
         : new MockHeartRateSource({ scenario });
+    this._source = source;
     const self = this;
     this._orch = new SessionOrchestrator({
       source,
@@ -56,10 +63,23 @@ export default {
       onCommand: (cmd) => self._onVoiceCmd(cmd)
     });
     this._speech.start();
+    this.setData({ modeLabel: mode });
     this._orch.start().catch((err) => {
+      self._lastError = String(err?.message || err);
       self.setData({
         phaseLabel: 'ERROR',
-        adaptText: mode === 'ble' ? 'BLE connect failed — try demo signal' : 'mock source failed'
+        adaptText:
+          mode === 'ble'
+            ? 'BLE connect failed — try demo signal'
+            : 'mock source failed',
+        debugVisible: true,
+        debugText: formatSessionDebugLines({
+          mode,
+          sourceState: source.getState?.(),
+          lastError: self._lastError,
+          parseErrors: source.getParseErrorCount?.() || 0,
+          reconnectAttempt: source.getDebugSnapshot?.()?.reconnectAttempt || 0
+        }).join('\n')
       });
       console.warn(err);
     });
@@ -85,7 +105,20 @@ export default {
         : snap.phase === 'BASELINE'
           ? 'baseline ' + fmtMs(Math.max(0, 60000 - snap.phaseElapsedMs))
           : snap.phase;
-    this.setData({
+    const dbg = snap.sourceDebug || {};
+    const debugLines = formatSessionDebugLines({
+      mode: this._mode,
+      sourceState: snap.sourceState || dbg.state,
+      hrBpm: snap.hrBpm,
+      contact: snap.contact,
+      rrCount: snap.rrCount,
+      hrSampleCount: snap.hrSampleCount,
+      parseErrors: dbg.parseErrors,
+      reconnectAttempt: dbg.reconnectAttempt,
+      lastError: this._lastError || dbg.lastError,
+      lastRrMs: snap.lastRrMs
+    });
+    const patch = {
       phaseLabel: snap.phase,
       hrText: snap.hrBpm != null ? String(snap.hrBpm) : '—',
       rmssdText: fmtRmssd(snap.rmssd),
@@ -101,8 +134,14 @@ export default {
             (snap.pacer?.exhaleS?.toFixed?.(1) || '6.0') +
             's ↓',
       leftText: left,
-      adaptText: 'last adapt: ' + (snap.pacer?.lastReason || '—')
-    });
+      adaptText: 'last adapt: ' + (snap.pacer?.lastReason || '—'),
+      modeLabel: this._mode || 'mock'
+    };
+    if (this.data.debugVisible) {
+      patch.debugText = debugLines.join('\n');
+    }
+    this._lastDebugText = debugLines.join('\n');
+    this.setData(patch);
     if (snap.phase === 'SUMMARY' && !this._navigating) {
       this._navigating = true;
       const app = getApp();
@@ -110,6 +149,13 @@ export default {
       this._tearDown();
       wx.redirectTo({ url: '/pages/summary/index' });
     }
+  },
+  toggleDebug() {
+    const next = !this.data.debugVisible;
+    this.setData({
+      debugVisible: next,
+      debugText: next ? this._lastDebugText || '…' : ''
+    });
   },
   _onVoiceCmd(cmd) {
     if (cmd === 'stop') this.endSession();
@@ -145,6 +191,10 @@ export default {
     <text class="hr">{{hrText}} bpm</text>
     <text class="rmssd">RMSSD {{rmssdText}} ms {{trendText}}</text>
   </view>
+  <view class="meta-row">
+    <text class="mode">src {{modeLabel}}</text>
+    <view class="chip tiny" bindtap="toggleDebug"><text class="chip-text">DBG</text></view>
+  </view>
   <view class="rule"></view>
   <view class="pacer">
     <text class="pacer-label">{{pacerLabel}}</text>
@@ -153,6 +203,7 @@ export default {
   </view>
   <text class="phase">{{leftText}}</text>
   <text class="adapt">{{adaptText}}</text>
+  <text wx:if="{{debugVisible}}" class="debug">{{debugText}}</text>
   <view class="controls">
     <view class="chip" bindtap="slower"><text class="chip-text">slower</text></view>
     <view class="chip" bindtap="faster"><text class="chip-text">faster</text></view>
@@ -183,13 +234,24 @@ export default {
   font-size: 15px;
   color: rgba(64, 255, 94, 0.6);
 }
+.meta-row {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.mode {
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.45);
+}
 .rule {
-  margin-top: 8px;
+  margin-top: 6px;
   height: 1px;
   background: rgba(64, 255, 94, 0.24);
 }
 .pacer {
-  margin-top: 28px;
+  margin-top: 20px;
   align-items: center;
   display: flex;
   flex-direction: column;
@@ -210,7 +272,7 @@ export default {
   color: rgba(64, 255, 94, 0.6);
 }
 .phase {
-  margin-top: 24px;
+  margin-top: 16px;
   font-size: 13px;
   color: rgba(64, 255, 94, 0.6);
 }
@@ -219,8 +281,15 @@ export default {
   font-size: 11px;
   color: rgba(64, 255, 94, 0.4);
 }
+.debug {
+  margin-top: 6px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: rgba(64, 255, 94, 0.55);
+  white-space: pre-wrap;
+}
 .controls {
-  margin-top: 16px;
+  margin-top: 12px;
   display: flex;
   flex-direction: row;
   gap: 10px;
@@ -229,6 +298,9 @@ export default {
   padding: 6px 10px;
   border: 1px solid rgba(64, 255, 94, 0.4);
   border-radius: 4px;
+}
+.chip.tiny {
+  padding: 2px 8px;
 }
 .chip-text {
   font-size: 13px;

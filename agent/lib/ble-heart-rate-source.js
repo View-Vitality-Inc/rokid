@@ -53,6 +53,8 @@ export class BleHeartRateSource {
     this._reconnectTimer = null;
     this._connectOptions = {};
     this._parseErrors = 0;
+    this._lastError = null;
+    this._sampleCount = 0;
   }
 
   getState() {
@@ -65,6 +67,20 @@ export class BleHeartRateSource {
 
   getParseErrorCount() {
     return this._parseErrors;
+  }
+
+  /** Wireless bring-up: counters visible on HUD without logcat. */
+  getDebugSnapshot() {
+    return {
+      state: this._state,
+      parseErrors: this._parseErrors,
+      reconnectAttempt: this._reconnectAttempt,
+      wantConnected: this._wantConnected,
+      hasDevice: Boolean(this._device),
+      sampleCount: this._sampleCount,
+      lastError: this._lastError,
+      bleClassify: this._ble.classify(),
+    };
   }
 
   onState(cb) {
@@ -94,6 +110,7 @@ export class BleHeartRateSource {
         energyExpended: parsed.energyExpended,
       };
       this._lastSample = sample;
+      this._sampleCount += 1;
       this._emitter.emit('sample', sample);
       if (parsed.contact === false) {
         this._emitter.emit('state', {
@@ -105,7 +122,8 @@ export class BleHeartRateSource {
       return sample;
     } catch (err) {
       this._parseErrors += 1;
-      this._emitter.emit('parse_error', { t: this.now(), error: String(err?.message || err) });
+      this._lastError = String(err?.message || err);
+      this._emitter.emit('parse_error', { t: this.now(), error: this._lastError });
       return null;
     }
   }
@@ -120,10 +138,10 @@ export class BleHeartRateSource {
 
   async _connectOnce() {
     if (!this._ble.available()) {
+      this._lastError =
+        'Web Bluetooth unavailable. Use mock demo signal (Simulator / glasses synthetic).';
       this._setState(ConnectionStates.ERROR);
-      throw new Error(
-        'Web Bluetooth unavailable. Use mock demo signal (Simulator / glasses synthetic).',
-      );
+      throw new Error(this._lastError);
     }
 
     const scanning =
@@ -154,8 +172,10 @@ export class BleHeartRateSource {
       this._characteristic.addEventListener('characteristicvaluechanged', this._onValue);
       await this._characteristic.startNotifications();
       this._reconnectAttempt = 0;
+      this._lastError = null;
       this._setState(ConnectionStates.CONNECTED);
     } catch (err) {
+      this._lastError = String(err?.message || err);
       if (this._wantConnected && this._reconnectAttempt < this.maxReconnectAttempts) {
         this._scheduleReconnect();
         return;

@@ -23,14 +23,34 @@ export default {
     }
   },
   startSession() {
+    const now = Date.now();
+    if (this._lastStartAt && now - this._lastStartAt < 400) return;
+    this._lastStartAt = now;
     wx.navigateTo({ url: '/pages/connect/index' });
   },
-  onVoiceWakeup() {
-    // Temple / wake fallback path — Simulator support UNVERIFIED
+  onVoiceWakeup(event) {
+    try {
+      event?.preventDefault?.();
+    } catch {
+      /* ignore */
+    }
+    this.startSession();
+  },
+  /**
+   * Confirm = Enter only. Do NOT map GlobalHook — temple double-tap can
+   * arrive as two GlobalHooks and would steal OS Back (close agent).
+   * Never intercept Backspace — host default closes agent at root.
+   */
+  onKeyUp(event) {
+    const code = event?.code || event?.key || event?.detail?.code || '';
+    if (code === 'Backspace') return; // host: back / close agent
+    if (code === 'Enter' || code === 'enter') {
+      this.startSession();
+    }
   },
   handleKey(e) {
-    // Enter / confirm → start
-    const key = e?.key || e?.detail?.key;
+    const key = e?.key || e?.detail?.key || e?.code;
+    if (key === 'Backspace') return;
     if (key === 'Enter' || key === 'enter') this.startSession();
   }
 };
@@ -45,9 +65,9 @@ export default {
   <text class="hint">{{mockHint}}</text>
   <text class="flow">{{flowHint}}</text>
   <view class="cta" bindtap="startSession">
-    <text class="cta-text">Start session</text>
+    <text class="cta-text" bindtap="startSession">Start session</text>
   </view>
-  <text class="voice">Voice: “start a reset” · Tap: confirm</text>
+  <text class="voice">Voice: “start a reset” · Confirm/Enter → Sensor · Double-tap Back exits</text>
   <text class="disclaimer">{{disclaimer}}</text>
 </page>
 
