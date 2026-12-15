@@ -111,10 +111,20 @@ Wireless-only: phone over-shoulder video + notes; use on-HUD **DBG** panels (Con
 1. AIUI Studio Global **0.20.1** — import `agent/` (not repo root).
 2. Simulator: **Use demo signal** end-to-end (works without glasses pairing).
 3. Package & Save Breath Coach — record build / package id.
-4. Hi Rokid (once glasses pair to phone) → Developer / AIUI → **Update glasses resource**.
+4. Hi Rokid (once glasses pair to phone) → **Settings → Developer Options → AIUI** → **Update glasses resource** (official Studio real-device debug path; App Store notes AIUI debugging since Hi Rokid **1.9.0**). Confirm signed into the **same Global account** as Studio.
 5. “Hi Rokid, open Breath Coach” — note if wake name is taken.
 6. On Connect: confirm **DBG** shows `nav.bluetooth` present/MISSING, `classify`, `getAvailability`, permission constant, remembered device count.
 7. Session: tap **DBG** for mode, source state, HR sample count, RR window count, contact, parse errors, reconnect#, last error.
+
+### If iOS Hi Rokid has no Developer Options / AIUI menu
+
+Official docs assume the menu exists. Community (AIUI GitHub #89) has seen it on **iPhone + Global Hi Rokid** (ADB toggle, Retail Demo, AIUI Update). If missing on Nate’s iPhone Xs:
+
+1. Check **Hi Rokid app version** (needs ≥1.9.0 for developer options per App Store notes) and update from the App Store.
+2. Confirm glasses firmware is current via Hi Rokid device settings (older Sprite builds may hide AIUI debug).
+3. Look under **Glasses settings** (device card) as well as app-level **Settings** — some builds nest Developer under the connected glasses page.
+4. Ask in Rokid Discord **#development** / Rokid support with: iOS version, Hi Rokid version, glasses firmware, Global vs China account.
+5. Wired fallback remains **BLOCKED** without a 5-pin cable (`aix install` over ADB).
 
 ### Hi Rokid pairing troubleshooting (no factory reset unless Nate asks)
 
@@ -134,19 +144,21 @@ Fallback demo order remains: Glasses+H10 → Glasses+mock → Simulator+mock.
 
 | Field | Value |
 | --- | --- |
-| Date (America/Los_Angeles) | 2026-12-14 evening |
-| Branch / tip | `cphase4-h10-ble-7198` + bring-up fixes `chw-bringup-fixes-9807` |
-| Pre-flight | `npm ci` / `npm test` (47+) / `npm run aix:check` green on Phase 4 tip |
+| Date (America/Los_Angeles) | 2026-12-14 evening → late evening |
+| Branch / tip | Import / package from **`chw-bringup-fixes-9807`** (PR #6; stacked on Phase 4) |
+| Pre-flight | `npm ci` / `npm test` / `npm run aix:check` green (local 52 tests + CI `headless` on PR #6) |
 | Phone | iPhone Xs · **iOS 18.7.3** (meets Hi Rokid iOS 16+) |
-| Hi Rokid pairing | **FAILING** — glasses do not complete pair; likely still linked to a previous tester account. Nate trying: forget BT, Add device, blue-LED pairing, 12s force restart. Factory reset / unbind → escalate to Rokid (Sihan); **no reset without Nate**. |
-| USB / ADB | **BLOCKED** — **no 5-pin data cable** (3-pin charge only). `adb devices` empty on Mac. |
-| Capture plan | Wireless-only: Studio package → Hi Rokid update; HUD **DBG** overlay; over-shoulder video if needed |
+| Hi Rokid pairing | **OK (2026-12-14 ~11:41 PM PT)** — glasses paired over Bluetooth in Hi Rokid iOS. Exact fix step unknown (forget BT / Add device / blue-LED / 12s restart). Prior suspicion of previous-tester lock unresolved but no longer blocking. **No factory reset performed.** |
+| Studio account | Expect **Global** same as Studio: `viewvitality@gmail.com` — **confirm in-app** |
+| Hi Rokid iOS → Settings → Developer Options → AIUI | **UNVERIFIED on this loaner** — docs + App Store 1.9.0+ claim it; ask Nate to record yes/no + app version |
+| USB / ADB | **BLOCKED** — **no 5-pin data cable** (3-pin charge only) |
+| Capture plan | Wireless-only: Studio package → Hi Rokid update; HUD **DBG**; over-shoulder if needed |
 | Studio package build id | _pending_ |
 | Glasses firmware | _pending_ |
 | H10 firmware | _pending_ (≥4.0.4 required) |
 | Polar app quit before pair? | _pending_ |
 | Wake name “Breath Coach” free? | _pending_ |
-| `navigator.bluetooth` on glasses | _pending_ (read from Connect DBG) |
+| `navigator.bluetooth` on glasses | _pending_ (Connect **DBG**: present/MISSING, `getAvailability`, permission) |
 | BLE permission string | still **UNVERIFIED** |
 
 ---
