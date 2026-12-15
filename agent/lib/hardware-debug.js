@@ -2,9 +2,10 @@
  * Wireless-only hardware diagnostics for glasses bring-up without adb/logcat.
  * HUD-facing lines + structured snapshots (injectable adapters for Node tests).
  *
- * Temple toggle: glasses have no touchscreen — DBG chip bindtap is unusable.
- * Use temple **swipe** (ArrowUp/Down/Left/Right). Never map GlobalHook or
- * Backspace (double-tap Back/exit must reach the host).
+ * Temple (no touchscreen — bindtap unusable):
+ * - Connect: swipe cycles focus demo|pair|dbg; Enter activates.
+ * - Session: swipe toggles DBG only.
+ * Never map GlobalHook or Backspace (1-finger double-tap Back → host).
  */
 import {
   AIUI_RUNTIME_TARGET,
@@ -15,6 +16,9 @@ import { createBluetoothAdapter } from '../adapters/bluetooth-adapter.js';
 
 /** Debounce for swipe multi-fire (AIUI can emit several Arrow* per gesture). */
 export const TEMPLE_SWIPE_DEBOUNCE_MS = 300;
+
+/** Connect page temple focus targets (swipe cycles; Enter activates). */
+export const CONNECT_FOCUS_TARGETS = Object.freeze(['demo', 'pair', 'dbg']);
 
 /**
  * @param {any} event
@@ -42,6 +46,33 @@ export function isTempleSwipeCode(code) {
     return true;
   }
   return /^(arrow|swipe|slide)[-_]?(up|down|left|right)$/i.test(c);
+}
+
+/**
+ * @param {string} code
+ * @returns {1 | -1 | 0} next / prev / not a swipe
+ */
+export function templeSwipeDelta(code) {
+  if (!isTempleSwipeCode(code)) return 0;
+  const c = String(code).toLowerCase();
+  if (/(up|left|forward|prev)/.test(c)) return -1;
+  if (/(down|right|backward|back|next)/.test(c)) return 1;
+  return 1;
+}
+
+/**
+ * Cycle Connect focus: demo → pair → dbg → demo …
+ * @param {string} current
+ * @param {1 | -1} delta
+ * @param {readonly string[]} [targets]
+ * @returns {string}
+ */
+export function cycleConnectFocus(current, delta, targets = CONNECT_FOCUS_TARGETS) {
+  const list = targets.length ? targets : CONNECT_FOCUS_TARGETS;
+  let i = list.indexOf(current);
+  if (i < 0) i = 0;
+  const next = (i + delta + list.length * 10) % list.length;
+  return list[next];
 }
 
 /**

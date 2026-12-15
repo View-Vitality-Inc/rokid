@@ -3,10 +3,12 @@ import { describe, it } from 'node:test';
 import { createBluetoothAdapter } from '../../agent/adapters/bluetooth-adapter.js';
 import {
   collectBleDiagnostics,
+  cycleConnectFocus,
   extractKeyCode,
   formatBleDiagLines,
   formatSessionDebugLines,
   isTempleSwipeCode,
+  templeSwipeDelta,
 } from '../../agent/lib/hardware-debug.js';
 import { BleHeartRateSource } from '../../agent/lib/ble-heart-rate-source.js';
 import { MockHeartRateSource } from '../../agent/lib/mock-heart-rate-source.js';
@@ -59,6 +61,16 @@ describe('hardware-debug diagnostics', () => {
     assert.equal(isTempleSwipeCode('GlobalHook'), false);
     assert.equal(extractKeyCode({ code: 'ArrowDown' }), 'ArrowDown');
     assert.equal(extractKeyCode({ detail: { code: 'Enter' } }), 'Enter');
+  });
+
+  it('cycles Connect focus demo|pair|dbg and swipe deltas', () => {
+    assert.equal(cycleConnectFocus('demo', 1), 'pair');
+    assert.equal(cycleConnectFocus('pair', 1), 'dbg');
+    assert.equal(cycleConnectFocus('dbg', 1), 'demo');
+    assert.equal(cycleConnectFocus('demo', -1), 'dbg');
+    assert.equal(templeSwipeDelta('ArrowDown'), 1);
+    assert.equal(templeSwipeDelta('ArrowUp'), -1);
+    assert.equal(templeSwipeDelta('Enter'), 0);
   });
 
   it('formats session debug counters', () => {

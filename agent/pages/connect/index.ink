@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "Sensor",
-  "description": "Choose demo signal or Polar H10. Simulator has no Bluetooth — use demo. Wireless bring-up: DBG shows BLE status without logcat."
+  "description": "Choose demo signal or Polar H10. Simulator has no Bluetooth — use demo. Temple: swipe cycles focus demo|pair|dbg; Enter activates."
 }
 </script>
 
@@ -10,9 +10,11 @@ import { DISCLAIMER, BLUETOOTH_PERMISSION_STATUS } from '../../lib/constants.js'
 import { createPlatform } from '../../adapters/platform.js';
 import {
   collectBleDiagnostics,
+  cycleConnectFocus,
   extractKeyCode,
   formatBleDiagLines,
   isTempleSwipeCode,
+  templeSwipeDelta,
   TEMPLE_SWIPE_DEBOUNCE_MS
 } from '../../lib/hardware-debug.js';
 
@@ -21,6 +23,12 @@ const SCENARIO_BLURBS = {
   'non-responder': 'Flat HRV → pacer should slow',
   noisy: 'Ectopics / noise stress test',
   disconnect: 'Contact loss then early summary'
+};
+
+const FOCUS_HINT = {
+  demo: 'Focus: DEMO — Enter starts demo',
+  pair: 'Focus: PAIR — Enter pairs H10',
+  dbg: 'Focus: DBG — Enter toggles/refresh DBG'
 };
 
 export default {
@@ -33,7 +41,12 @@ export default {
     disclaimer: DISCLAIMER,
     scenario: 'responder',
     scenarioBlurb: SCENARIO_BLURBS.responder,
-    scenarios: ['responder', 'non-responder', 'noisy', 'disconnect']
+    scenarios: ['responder', 'non-responder', 'noisy', 'disconnect'],
+    focus: 'demo',
+    focusHint: FOCUS_HINT.demo,
+    demoClass: 'btn primary focused',
+    pairClass: 'btn',
+    dbgClass: 'link'
   },
   onLoad() {
     const app = getApp();
@@ -44,7 +57,18 @@ export default {
         scenarioBlurb: SCENARIO_BLURBS[scenario] || ''
       });
     }
+    this._setFocus('demo');
     this.refreshDebug();
+  },
+  _setFocus(focus) {
+    const f = focus || 'demo';
+    this.setData({
+      focus: f,
+      focusHint: FOCUS_HINT[f] || FOCUS_HINT.demo,
+      demoClass: f === 'demo' ? 'btn primary focused' : 'btn primary',
+      pairClass: f === 'pair' ? 'btn focused' : 'btn',
+      dbgClass: f === 'dbg' ? 'link focused' : 'link'
+    });
   },
   async refreshDebug() {
     try {
@@ -62,7 +86,7 @@ export default {
           report.speech +
           ' · tts=' +
           report.tts +
-          ' · Tap DBG to refresh. Permission constant: ' +
+          ' · Swipe focus · Enter activates. Permission: ' +
           BLUETOOTH_PERMISSION_STATUS
       });
     } catch (err) {
@@ -79,6 +103,12 @@ export default {
     }
     this.setData({ debugVisible: true });
     this.refreshDebug();
+  },
+  activateFocus() {
+    const f = this.data.focus || 'demo';
+    if (f === 'pair') this.pairSensor();
+    else if (f === 'dbg') this.toggleDebug();
+    else this.useDemo();
   },
   useDemo() {
     const app = getApp();
@@ -126,12 +156,12 @@ export default {
     } catch {
       /* ignore */
     }
-    this.useDemo();
+    this.activateFocus();
   },
   /**
-   * Confirm = Enter only (Use demo signal). Never GlobalHook / Backspace —
-   * double-tap must reach host Back so the agent can close.
-   * Temple swipe (Arrow*) toggles DBG — bindtap is unusable without a touch HUD.
+   * Swipe cycles focus demo|pair|dbg (replaces swipe-only DBG toggle on Connect).
+   * Enter activates focused action. Never GlobalHook / Backspace.
+   * Session page still uses swipe-only DBG toggle.
    */
   onKeyUp(event) {
     const code = extractKeyCode(event);
@@ -152,14 +182,15 @@ export default {
       } catch {
         /* ignore */
       }
-      this.toggleDebug();
+      const delta = templeSwipeDelta(code) || 1;
+      this._setFocus(cycleConnectFocus(this.data.focus || 'demo', delta));
       return;
     }
     if (code === 'Enter' || code === 'enter') {
       const now = Date.now();
-      if (this._lastDemoAt && now - this._lastDemoAt < 400) return;
-      this._lastDemoAt = now;
-      this.useDemo();
+      if (this._lastEnterAt && now - this._lastEnterAt < 400) return;
+      this._lastEnterAt = now;
+      this.activateFocus();
     }
   }
 };
@@ -172,14 +203,15 @@ export default {
   <text class="meta">Demo: {{scenario}}</text>
   <text class="blurb">{{scenarioBlurb}}</text>
   <view class="row">
-    <view class="btn primary" bindtap="useDemo"><text class="btn-text">Use demo signal</text></view>
-    <view class="btn" bindtap="pairSensor"><text class="btn-text">Pair sensor</text></view>
+    <view class="{{demoClass}}" bindtap="useDemo"><text class="btn-text">Use demo signal</text></view>
+    <view class="{{pairClass}}" bindtap="pairSensor"><text class="btn-text">Pair sensor</text></view>
   </view>
   <view class="row secondary">
     <view class="link" bindtap="cycleScenario"><text class="link-text">Cycle demo scenario</text></view>
-    <view class="link" bindtap="toggleDebug"><text class="link-text">DBG</text></view>
+    <view class="{{dbgClass}}" bindtap="toggleDebug"><text class="link-text">DBG</text></view>
   </view>
-  <text class="hint">Temple swipe → DBG · Enter → demo · Double-tap Back exits</text>
+  <text class="hint">{{focusHint}}</text>
+  <text class="hint muted">Swipe cycle DEMO→PAIR→DBG · Enter activates · Double-tap Back exits</text>
   <text wx:if="{{debugVisible}}" class="debug">{{debugText}}</text>
   <text class="note">{{bleNote}}</text>
   <text class="disclaimer">{{disclaimer}}</text>
@@ -231,6 +263,16 @@ export default {
 .btn.primary {
   border-color: rgba(64, 255, 94, 0.8);
 }
+.btn.focused,
+.link.focused {
+  border-color: #40ff5e;
+  background: rgba(64, 255, 94, 0.12);
+}
+.link {
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
 .btn-text {
   font-size: 15px;
 }
@@ -241,7 +283,11 @@ export default {
 .hint {
   margin-top: 8px;
   font-size: 11px;
-  color: rgba(64, 255, 94, 0.45);
+  color: rgba(64, 255, 94, 0.7);
+}
+.hint.muted {
+  margin-top: 2px;
+  color: rgba(64, 255, 94, 0.4);
 }
 .debug {
   margin-top: 10px;
