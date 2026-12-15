@@ -125,15 +125,17 @@ export default {
     }
     this.useDemo();
   },
-  /** Temple single-click / Enter → Use demo signal (primary Simulator path). */
+  /**
+   * Confirm = Enter only (Use demo signal). Never GlobalHook / Backspace —
+   * double-tap must reach host Back so the agent can close.
+   */
   onKeyUp(event) {
     const code = event?.code || event?.key || event?.detail?.code || '';
-    if (
-      code === 'Enter' ||
-      code === 'enter' ||
-      code === 'GlobalHook' ||
-      code === 'Space'
-    ) {
+    if (code === 'Backspace') return;
+    if (code === 'Enter' || code === 'enter') {
+      const now = Date.now();
+      if (this._lastDemoAt && now - this._lastDemoAt < 400) return;
+      this._lastDemoAt = now;
       this.useDemo();
     }
   }

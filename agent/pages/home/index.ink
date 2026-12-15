@@ -23,6 +23,9 @@ export default {
     }
   },
   startSession() {
+    const now = Date.now();
+    if (this._lastStartAt && now - this._lastStartAt < 400) return;
+    this._lastStartAt = now;
     wx.navigateTo({ url: '/pages/connect/index' });
   },
   onVoiceWakeup(event) {
@@ -34,30 +37,26 @@ export default {
     this.startSession();
   },
   /**
-   * Glasses / Simulator temple path: single-click → Enter or GlobalHook.
-   * Mouse bindtap is unreliable in Studio Simulator — prefer temple or page list.
+   * Confirm = Enter only. Do NOT map GlobalHook — temple double-tap can
+   * arrive as two GlobalHooks and would steal OS Back (close agent).
+   * Never intercept Backspace — host default closes agent at root.
    */
   onKeyUp(event) {
     const code = event?.code || event?.key || event?.detail?.code || '';
-    if (
-      code === 'Enter' ||
-      code === 'enter' ||
-      code === 'GlobalHook' ||
-      code === 'Space'
-    ) {
+    if (code === 'Backspace') return; // host: back / close agent
+    if (code === 'Enter' || code === 'enter') {
       this.startSession();
     }
   },
   handleKey(e) {
     const key = e?.key || e?.detail?.key || e?.code;
-    if (key === 'Enter' || key === 'enter' || key === 'GlobalHook') {
-      this.startSession();
-    }
+    if (key === 'Backspace') return;
+    if (key === 'Enter' || key === 'enter') this.startSession();
   }
 };
 </script>
 
-<page class="page" bindkeyup="handleKey" bindtap="startSession">
+<page class="page" bindkeyup="handleKey">
   <view class="row brand">
     <text class="title">{{title}}</text>
     <text class="badge">mock</text>
@@ -68,7 +67,7 @@ export default {
   <view class="cta" bindtap="startSession">
     <text class="cta-text" bindtap="startSession">Start session</text>
   </view>
-  <text class="voice">Voice: “start a reset” · Temple single-click / Enter → Sensor</text>
+  <text class="voice">Voice: “start a reset” · Confirm/Enter → Sensor · Double-tap Back exits</text>
   <text class="disclaimer">{{disclaimer}}</text>
 </page>
 

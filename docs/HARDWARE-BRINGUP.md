@@ -158,7 +158,7 @@ Fallback demo order remains: Glasses+H10 → Glasses+mock → Simulator+mock.
 | Capture plan | Wireless-only: Studio package → Hi Rokid update; HUD **DBG**; over-shoulder if needed |
 | Simulator demo (2.2) | **PASS (2026-12-15 ~12:35 AM PT)** — `page-session` with updating HR, RMSSD, pacer after Use demo signal (page-sensor jump / temple path) |
 | Studio package build id | **`8361e59b88374edc8c323a3bbff6c7e9-1797324063241.aix`** (~26.01 KB; Package & Save 2.3 PASS; no engine picker) |
-| Step 2.4 status | In progress — Update glasses resource → open Breath Coach |
+| Step 2.4 status | Agent opens; exit issue: temple double-tap was eaten as two confirms (GlobalHook→start). Fix: Enter-only confirm + 400ms debounce; re-Package after pull `chw-bringup-fixes-9807`. Escape without rebuild: temple **long-press** (AI assistant overlays), or **2-finger double-tap** (screen off) then remove/reseat glasses. |
 | Glasses firmware | see system version above |
 | H10 firmware | _pending_ (≥4.0.4 required) |
 | Polar app quit before pair? | _pending_ |
