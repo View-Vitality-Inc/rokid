@@ -95,6 +95,40 @@ export class SessionOrchestrator {
   }
 
   /**
+   * End without SUMMARY (no summary page / TTS). Use for display-off, Back, unload.
+   * @param {string} [reason]
+   */
+  abort(reason = 'display_off') {
+    if (this._ended) return;
+    this._ended = true;
+    this.summary = {
+      reason,
+      aborted: true,
+      endedAt: this.now(),
+      durationMs:
+        this.sessionStartedAt != null ? this.now() - this.sessionStartedAt : 0,
+      hrBefore: this.baselineHr,
+      hrAfter: this.lastSample?.hrBpm ?? null,
+      rmssdBefore: this.baselineRmssd,
+      rmssdAfter: null,
+      endRateBpm: this.pacer.rateBpm,
+      adaptLog: this.pacer.log.slice(),
+      pacedMs: this.pacedMs,
+    };
+    this.phase = SessionPhase.IDLE;
+    try {
+      this.source.disconnect();
+    } catch {
+      /* ignore */
+    }
+    if (this._unsubSample) this._unsubSample();
+    if (this._unsubState) this._unsubState();
+    this._unsubSample = null;
+    this._unsubState = null;
+    this._emit();
+  }
+
+  /**
    * Headless clock advance for CLI / tests (no wall timers).
    * Caller must advance the shared `now()` clock by `dtMs` before or via clock.advance.
    * This method advances pacer phase, steps the source, then evaluates phase/adapt using `now()`.

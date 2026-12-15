@@ -10,16 +10,19 @@ These are **assumptions**, not device-proven facts. Mark each cell after glasses
 | Event | Intended behavior | Status |
 | --- | --- | --- |
 | `onLoad` | Create mock/BLE source + orchestrator; start speech adapter | Implemented (Simulator path) |
-| `onUnload` | Stop orchestrator, speech, timers; disconnect BLE if any | Implemented in session page |
-| Hide / blur (host) | **ASSUMPTION:** timers may continue until unload; pair only while Connect is focused | **UNVERIFIED** on glasses |
+| `onUnload` | **Abort** orchestrator (no SUMMARY/TTS), speech, timers; disconnect BLE | Implemented in session page |
+| `onHide` | **Abort** active session on display-off / background (2-finger blank) — no countdown/TTS continue | Implemented; glasses proof pending |
+| Hide / blur (host) | Previously assumed timers continue — **bug**. Now abort on `onHide` | Code fixed; device **UNVERIFIED** |
 | Re-open after unload | Fresh session; no stale `lastSummary` unless saved | Logic OK; device **UNVERIFIED** |
+| 1-finger double-tap Back | `Backspace` unintercepted → host back; abort via onHide/onUnload (no TTS) | Code intent; device **UNVERIFIED** |
+| Temple swipe | Toggle DBG on Connect/Session (`Arrow*`); not Enter/Back/GlobalHook | Implemented; device **UNVERIFIED** |
 
 ## Display dim / focus (risk from plan §8)
 
 | Risk | Mitigation in code / process | Device proof |
 | --- | --- | --- |
 | `requestDevice` needs user interaction while HUD is bright | Pair on Connect page before session; never auto-pair mid-session | **BLOCKED** until glasses |
-| Display dims mid-session | Session uses mock/BLE notifications already started; keep tap Stop | **UNVERIFIED** |
+| Display dims mid-session | `onHide` aborts session (no SUMMARY/TTS); voice “stop” still finishes with summary | Code fixed; device **UNVERIFIED** |
 | BLE reconnect while dimmed | Phase 4 backoff; may need temple tap to re-auth | **UNVERIFIED** |
 
 ## Dual-BLE / Polar H10 (bring-up later)

@@ -10,7 +10,10 @@ import { DISCLAIMER, BLUETOOTH_PERMISSION_STATUS } from '../../lib/constants.js'
 import { createPlatform } from '../../adapters/platform.js';
 import {
   collectBleDiagnostics,
-  formatBleDiagLines
+  extractKeyCode,
+  formatBleDiagLines,
+  isTempleSwipeCode,
+  TEMPLE_SWIPE_DEBOUNCE_MS
 } from '../../lib/hardware-debug.js';
 
 const SCENARIO_BLURBS = {
@@ -128,10 +131,30 @@ export default {
   /**
    * Confirm = Enter only (Use demo signal). Never GlobalHook / Backspace —
    * double-tap must reach host Back so the agent can close.
+   * Temple swipe (Arrow*) toggles DBG — bindtap is unusable without a touch HUD.
    */
   onKeyUp(event) {
-    const code = event?.code || event?.key || event?.detail?.code || '';
-    if (code === 'Backspace') return;
+    const code = extractKeyCode(event);
+    if (code === 'Backspace' || code === 'GlobalHook') return;
+    if (isTempleSwipeCode(code)) {
+      const now = Date.now();
+      if (this._lastSwipeAt && now - this._lastSwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
+        try {
+          event?.preventDefault?.();
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+      this._lastSwipeAt = now;
+      try {
+        event?.preventDefault?.();
+      } catch {
+        /* ignore */
+      }
+      this.toggleDebug();
+      return;
+    }
     if (code === 'Enter' || code === 'enter') {
       const now = Date.now();
       if (this._lastDemoAt && now - this._lastDemoAt < 400) return;
@@ -156,6 +179,7 @@ export default {
     <view class="link" bindtap="cycleScenario"><text class="link-text">Cycle demo scenario</text></view>
     <view class="link" bindtap="toggleDebug"><text class="link-text">DBG</text></view>
   </view>
+  <text class="hint">Temple swipe → DBG · Enter → demo · Double-tap Back exits</text>
   <text wx:if="{{debugVisible}}" class="debug">{{debugText}}</text>
   <text class="note">{{bleNote}}</text>
   <text class="disclaimer">{{disclaimer}}</text>
@@ -213,6 +237,11 @@ export default {
 .link-text {
   font-size: 13px;
   color: rgba(64, 255, 94, 0.6);
+}
+.hint {
+  margin-top: 8px;
+  font-size: 11px;
+  color: rgba(64, 255, 94, 0.45);
 }
 .debug {
   margin-top: 10px;
