@@ -1,7 +1,9 @@
 /**
  * localStorage adapter for AIUI / browser. Falls back to memory if missing.
+ * @param {Storage} [override] — inject for tests
  */
-export function createStorageAdapter() {
+export function createStorageAdapter(override) {
+  if (override) return override;
   if (typeof localStorage !== 'undefined' && localStorage) {
     return localStorage;
   }

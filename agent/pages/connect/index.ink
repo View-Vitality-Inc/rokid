@@ -7,6 +7,7 @@
 
 <script setup>
 import { DISCLAIMER, BLUETOOTH_PERMISSION_STATUS } from '../../lib/constants.js';
+import { createPlatform } from '../../adapters/platform.js';
 
 const SCENARIO_BLURBS = {
   responder: 'RSA grows near 6/min — best midpoint demo',
@@ -33,6 +34,21 @@ export default {
         scenario,
         scenarioBlurb: SCENARIO_BLURBS[scenario] || ''
       });
+    }
+    try {
+      const report = createPlatform().report();
+      const bleLine =
+        'Platform: BLE=' +
+        report.bluetooth +
+        ' · speech=' +
+        report.speech +
+        ' · tts=' +
+        report.tts;
+      this.setData({
+        bleNote: this.data.bleNote + ' · ' + bleLine
+      });
+    } catch {
+      /* Simulator / missing APIs — demo path still works */
     }
   },
   useDemo() {
