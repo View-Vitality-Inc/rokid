@@ -149,12 +149,15 @@ Fallback demo order remains: Glasses+H10 → Glasses+mock → Simulator+mock.
 | Pre-flight | `npm ci` / `npm test` / `npm run aix:check` green (local 52 tests + CI `headless` on PR #6) |
 | Phone | iPhone Xs · **iOS 18.7.3** (meets Hi Rokid iOS 16+) |
 | Hi Rokid pairing | **OK (2026-12-14 ~11:41 PM PT)** — glasses paired over Bluetooth in Hi Rokid iOS. Exact fix step unknown (forget BT / Add device / blue-LED / 12s restart). Prior suspicion of previous-tester lock unresolved but no longer blocking. **No factory reset performed.** |
-| Studio account | Expect **Global** same as Studio: `viewvitality@gmail.com` — **confirm in-app** |
-| Hi Rokid iOS → Settings → Developer Options → AIUI | **UNVERIFIED on this loaner** — docs + App Store 1.9.0+ claim it; ask Nate to record yes/no + app version |
+| Studio account | **Confirmed** Global / `viewvitality@gmail.com` (matches Studio) |
+| Hi Rokid iOS → Settings → Developer Options → AIUI | **Present** (Nate, 2026-12-15 ~12:13 AM PT) |
+| Hi Rokid app version | **G1.19.0.1209** |
+| Glasses system (YodaOS-Sprite) | **1.31.012-20261211-150201** |
+| On-device AIUI engine | **0.21.1-RC.20261207115832** — repo/Studio primary target was **0.20.1**; treat as **runtime skew** — package in Studio with engine that matches glasses if listed, else keep 0.20.1 and watch for install/compat errors |
 | USB / ADB | **BLOCKED** — **no 5-pin data cable** (3-pin charge only) |
 | Capture plan | Wireless-only: Studio package → Hi Rokid update; HUD **DBG**; over-shoulder if needed |
 | Studio package build id | _pending_ |
-| Glasses firmware | _pending_ |
+| Glasses firmware | see system version above |
 | H10 firmware | _pending_ (≥4.0.4 required) |
 | Polar app quit before pair? | _pending_ |
 | Wake name “Breath Coach” free? | _pending_ |
