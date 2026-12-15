@@ -2,7 +2,7 @@
  * Parse Bluetooth SIG Heart Rate Measurement (0x2A37).
  * Algorithm shape matches Web Bluetooth CG example / AIUI Bluetooth docs.
  *
- * @param {ArrayBuffer|Uint8Array|DataView} input
+ * @param {ArrayBuffer|Uint8Array|DataView|number[]} input
  * @returns {{ hrBpm: number, rrMs: number[], contact: boolean|null, energyExpended: number|null }}
  */
 export function parseHrMeasurement(input) {
@@ -63,6 +63,10 @@ function toDataView(input) {
   if (input instanceof ArrayBuffer) return new DataView(input);
   if (ArrayBuffer.isView(input)) {
     return new DataView(input.buffer, input.byteOffset, input.byteLength);
+  }
+  // AIUI BLE notify may deliver a plain number[] (typeof object, ctor Array).
+  if (Array.isArray(input)) {
+    return toDataView(Uint8Array.from(input));
   }
   throw new TypeError(`typeof=${typeof input} ctor=${input?.constructor?.name} len=${input?.byteLength ?? input?.length}`);
 }

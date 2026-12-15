@@ -29,6 +29,18 @@ describe('parseHrMeasurement', () => {
     assert.ok(Math.abs(r.rrMs[0] - 1000) < 0.01);
   });
 
+  it('parses number[] length-4 HR+RR packet (AIUI notify Array)', () => {
+    // Live HUD: typeof=object ctor=Array len=4 — plain Array, not TypedArray.
+    const payload = [0x10, 60, 0x00, 0x04];
+    assert.equal(payload.constructor.name, 'Array');
+    assert.equal(payload.length, 4);
+    assert.equal(ArrayBuffer.isView(payload), false);
+    const r = parseHrMeasurement(payload);
+    assert.equal(r.hrBpm, 60);
+    assert.equal(r.rrMs.length, 1);
+    assert.ok(Math.abs(r.rrMs[0] - 1000) < 0.01);
+  });
+
   it('parses HR + energy + RR', () => {
     const buf = Uint8Array.of(
       0x18, // energy + RR
