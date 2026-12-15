@@ -64,7 +64,7 @@ function toDataView(input) {
   if (ArrayBuffer.isView(input)) {
     return new DataView(input.buffer, input.byteOffset, input.byteLength);
   }
-  throw new TypeError('Expected ArrayBuffer, TypedArray, or DataView');
+  throw new TypeError(`typeof=${typeof input} ctor=${input?.constructor?.name} len=${input?.byteLength ?? input?.length}`);
 }
 
 /**
