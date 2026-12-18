@@ -62,12 +62,15 @@ export default {
     paceText: '—',
     disclaimer: DISCLAIMER,
     selectedIdx: 0,
-    ttsStatus: ''
+    /** True only while TTS audio is in flight — drives the “Speaking summary…” label. */
+    ttsSpeaking: false,
+    ttsLabel: 'Speaking summary\u2026'
   },
 
   onLoad() {
     this._armedAt = Date.now();
     this._ttsPending = false;
+    this._tts = null;
     var self = this;
     this._speech = createSpeechAdapter({
       onCommand: function (cmd) {
@@ -120,7 +123,7 @@ export default {
     }
 
     if (summary.aborted || summary.reason === 'display_off' || summary.reason === 'page_unload') {
-      this.setData({ ttsStatus: '' });
+      this.setData({ ttsSpeaking: false });
       this._kickSpeech();
       return;
     }
@@ -130,29 +133,32 @@ export default {
 
   /**
    * Speak the wellness recap, then arm ASR for Again / Home.
-   * Guarded so a speech-builder throw never blanks the page silently.
+   * Label uses boolean `ttsSpeaking` (not a sticky string) and is cleared in
+   * finally so AIUI stacks that skip utterance onend still hide the label.
    */
   _speakSessionSummary(summary) {
     var self = this;
     var finish = function () {
       self._ttsPending = false;
-      self.setData({ ttsStatus: '' });
+      self.setData({ ttsSpeaking: false });
+      self._tts = null;
       self._kickSpeech();
     };
     try {
       var tts = createTtsAdapter();
+      this._tts = tts;
       var speech = buildSummarySpeech(summary);
       if (tts.available()) {
         this._ttsPending = true;
-        // Label visible only while TTS is actively speaking; cleared in finish().
-        this.setData({ ttsStatus: 'Speaking summary\u2026' });
-        tts.speak(speech).then(finish, finish);
+        this.setData({ ttsSpeaking: true });
+        // finally: clear as soon as speak() settles (onend, poll, or timeout).
+        Promise.resolve(tts.speak(speech)).then(finish, finish);
       } else {
-        this.setData({ ttsStatus: '' });
+        this.setData({ ttsSpeaking: false });
         this._kickSpeech();
       }
     } catch (e) {
-      this.setData({ ttsStatus: '' });
+      this.setData({ ttsSpeaking: false });
       this._kickSpeech();
     }
   },
@@ -166,10 +172,16 @@ export default {
   },
 
   onHide() {
+    this._tts?.cancel?.();
+    this._ttsPending = false;
+    this.setData({ ttsSpeaking: false });
     this._speech?.stop?.();
   },
 
   onUnload() {
+    this._tts?.cancel?.();
+    this._ttsPending = false;
+    this.setData({ ttsSpeaking: false });
     this._speech?.stop?.();
   },
 
@@ -372,7 +384,7 @@ export default {
 
   <!-- TTS status — centered just above the two buttons; only while speaking -->
   <view class="tts-slot">
-    <text ink:if="{{ttsStatus}}" class="tts-text">{{ttsStatus}}</text>
+    <text ink:if="{{ttsSpeaking}}" class="tts-text">{{ttsLabel}}</text>
   </view>
 
   <!-- Band 8: two buttons — 44px -->

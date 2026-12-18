@@ -7,6 +7,10 @@ import {
 import { createPlatform } from '../../agent/adapters/platform.js';
 import { matchVoiceCommand } from '../../agent/adapters/speech-adapter.js';
 import { createStorageAdapter } from '../../agent/adapters/storage-adapter.js';
+import {
+  createTtsAdapter,
+  estimateTtsDurationMs,
+} from '../../agent/adapters/tts-adapter.js';
 import { BleHeartRateSource } from '../../agent/lib/ble-heart-rate-source.js';
 import { ConnectionStates } from '../../agent/lib/heart-rate-source.js';
 
@@ -93,5 +97,48 @@ describe('createPlatform', () => {
     assert.ok(['ready', 'unavailable'].includes(r.speech));
     assert.ok(['ready', 'unavailable'].includes(r.tts));
     assert.equal(r.storage, 'ready');
+  });
+});
+
+describe('createTtsAdapter settlement', () => {
+  it('estimates duration from text length', () => {
+    assert.equal(estimateTtsDurationMs(''), 2500);
+    assert.ok(estimateTtsDurationMs('x'.repeat(120)) >= 10_000);
+    assert.equal(estimateTtsDurationMs('x'.repeat(10_000)), 40_000);
+  });
+
+  it('settles via estimate when utterance onend never fires (AIUI regression)', async () => {
+    const prevSynth = globalThis.speechSynthesis;
+    const prevUtt = globalThis.SpeechSynthesisUtterance;
+    try {
+      globalThis.SpeechSynthesisUtterance = class {
+        constructor(text) {
+          this.text = text;
+          this.onend = null;
+          this.onerror = null;
+        }
+      };
+      globalThis.speechSynthesis = {
+        speaking: false,
+        pending: false,
+        speak() {
+          /* play audio but never fire onend — mirrors AIUI */
+        },
+        cancel() {},
+      };
+      const tts = createTtsAdapter();
+      assert.equal(tts.available(), true);
+      const short = 'Session complete.';
+      const started = Date.now();
+      const result = await tts.speak(short);
+      const elapsed = Date.now() - started;
+      assert.equal(result.ok, true);
+      assert.equal(result.reason, 'estimate');
+      // Must settle near estimate (~2.5s), not hang.
+      assert.ok(elapsed >= 2000 && elapsed < 8000, `elapsed=${elapsed}`);
+    } finally {
+      globalThis.speechSynthesis = prevSynth;
+      globalThis.SpeechSynthesisUtterance = prevUtt;
+    }
   });
 });

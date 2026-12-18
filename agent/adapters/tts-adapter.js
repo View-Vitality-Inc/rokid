@@ -1,10 +1,30 @@
 /**
+ * Estimate how long TTS will take so UI can clear when `onend` is missing.
+ * ~12 chars/sec spoken English, clamped 2.5s–40s.
+ * @param {string} text
+ */
+export function estimateTtsDurationMs(text) {
+  const chars = String(text || '').length;
+  return Math.min(40_000, Math.max(2_500, Math.ceil(chars / 12) * 1000));
+}
+
+/**
  * Thin TTS adapter around speechSynthesis when available.
+ *
+ * AIUI / some WebView TTS stacks play audio but never fire utterance `onend`
+ * (and may never flip `speechSynthesis.speaking`), which left summary
+ * “Speaking summary…” stuck forever. `speak()` always settles via onend,
+ * onerror, speaking-state poll, cancel, or a text-length estimate timeout.
  */
 export function createTtsAdapter() {
   const hasSynth =
     typeof speechSynthesis !== 'undefined' &&
     typeof SpeechSynthesisUtterance !== 'undefined';
+
+  /** @type {SpeechSynthesisUtterance|null} */
+  let _activeUtterance = null;
+  /** @type {(() => void)|null} */
+  let _settleActive = null;
 
   return {
     available() {
@@ -18,10 +38,51 @@ export function createTtsAdapter() {
       if (!hasSynth) {
         return { ok: false, reason: 'unavailable' };
       }
-      const utterance = new SpeechSynthesisUtterance(text);
+      // Hold a strong ref so the utterance is not GC'd before onend (common Web bug).
+      const utterance = new SpeechSynthesisUtterance(String(text || ''));
+      _activeUtterance = utterance;
+
       return new Promise((resolve) => {
-        utterance.onend = () => resolve({ ok: true });
-        utterance.onerror = () => resolve({ ok: false, reason: 'error' });
+        let settled = false;
+        let pollId = null;
+        let estimateId = null;
+
+        const done = (result) => {
+          if (settled) return;
+          settled = true;
+          if (_activeUtterance === utterance) _activeUtterance = null;
+          if (_settleActive === done) _settleActive = null;
+          if (pollId != null) clearInterval(pollId);
+          if (estimateId != null) clearTimeout(estimateId);
+          resolve(result);
+        };
+        _settleActive = done;
+
+        utterance.onend = () => done({ ok: true });
+        utterance.onerror = () => done({ ok: false, reason: 'error' });
+
+        // Fallback when onend never fires: wait until synth is no longer speaking.
+        let sawSpeaking = false;
+        pollId = setInterval(() => {
+          try {
+            if (speechSynthesis.speaking || speechSynthesis.pending) {
+              sawSpeaking = true;
+              return;
+            }
+            if (sawSpeaking) {
+              done({ ok: true, reason: 'poll_idle' });
+            }
+          } catch {
+            /* ignore poll errors */
+          }
+        }, 200);
+
+        // AIUI often skips onend AND speaking flags — clear near expected end of speech.
+        const estimateMs = estimateTtsDurationMs(text);
+        estimateId = setTimeout(() => {
+          done({ ok: true, reason: 'estimate' });
+        }, estimateMs);
+
         try {
           if (opts.mode != null) {
             speechSynthesis.speak(utterance, opts.mode);
@@ -29,12 +90,26 @@ export function createTtsAdapter() {
             speechSynthesis.speak(utterance);
           }
         } catch {
-          speechSynthesis.speak(utterance);
+          try {
+            speechSynthesis.speak(utterance);
+          } catch {
+            done({ ok: false, reason: 'speak_threw' });
+          }
         }
       });
     },
     cancel() {
-      if (hasSynth) speechSynthesis.cancel();
+      if (hasSynth) {
+        try {
+          speechSynthesis.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
+      if (typeof _settleActive === 'function') {
+        _settleActive({ ok: false, reason: 'cancelled' });
+      }
+      _activeUtterance = null;
     },
   };
 }
