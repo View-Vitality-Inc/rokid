@@ -131,6 +131,10 @@ export default {
     this._kickSpeech();
   },
 
+  onHide() {
+    this._speech?.stop?.();
+  },
+
   onUnload() {
     this._speech?.stop?.();
   },

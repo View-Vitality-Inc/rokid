@@ -118,6 +118,11 @@ export default {
     this._speech?.stop?.();
   },
 
+  onHide() {
+    // Release mic when covered by session (or leaving stack) so the visible page owns ASR.
+    this._speech?.stop?.();
+  },
+
   onReady() {
     this._drawSensorIllustration();
   },
@@ -463,6 +468,7 @@ export default {
     if (proto) {
       url += '&protocol=' + proto.id + '&rounds=' + String(rounds);
     }
+    this._speech?.stop?.();
     wx.navigateTo({ url: url });
   },
 

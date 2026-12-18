@@ -107,8 +107,20 @@ export function createSpeechAdapter(opts = {}) {
       active = true;
       return { ok: true, active: true };
     } catch {
+      // Stale instance (e.g. previous page still held the mic) — drop and retry once.
       active = false;
-      return { ok: false, active: false };
+      recognition = null;
+      try {
+        recognition = new Ctor();
+        wire(recognition);
+        recognition.start();
+        active = true;
+        return { ok: true, active: true };
+      } catch {
+        active = false;
+        recognition = null;
+        return { ok: false, active: false };
+      }
     }
   }
 
@@ -121,9 +133,13 @@ export function createSpeechAdapter(opts = {}) {
       wantListen = true;
       return tryStart();
     },
-    /** Alias for gesture re-entry after a failed/ended session. */
+    /**
+     * Re-enter listening after hide/show or wake. Forces a fresh recognizer when idle
+     * so a stacked previous page cannot leave us with a dead instance.
+     */
     kick() {
       wantListen = true;
+      if (!active) recognition = null;
       return tryStart();
     },
     stop() {

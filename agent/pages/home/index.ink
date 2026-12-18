@@ -31,6 +31,14 @@ export default {
     });
     this._speech.start();
   },
+  onShow() {
+    // Reclaim mic after navigateBack / reLaunch (stacked pages must not keep ASR).
+    this._kickSpeech();
+  },
+  onHide() {
+    // navigateTo leaves this page stacked — release mic so connect can own ASR.
+    this._speech?.stop?.();
+  },
   onUnload() {
     this._speech?.stop?.();
   },
@@ -84,10 +92,11 @@ export default {
     }
   },
   startSession() {
-    this._kickSpeech();
     const now = Date.now();
     if (this._lastStartAt && now - this._lastStartAt < 400) return;
     this._lastStartAt = now;
+    // Release mic before stack push so connect onLoad/onShow can start ASR.
+    this._speech?.stop?.();
     wx.navigateTo({ url: '/pages/connect/index' });
   },
   onVoiceWakeup(event) {
