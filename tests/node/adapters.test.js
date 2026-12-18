@@ -55,6 +55,16 @@ describe('matchVoiceCommand', () => {
   it('maps phrases', () => {
     assert.equal(matchVoiceCommand('please start a reset'), 'start');
     assert.equal(matchVoiceCommand('Start session'), 'start');
+    assert.equal(matchVoiceCommand('begin'), 'start');
+    assert.equal(matchVoiceCommand('Begin breathing'), 'begin');
+    assert.equal(matchVoiceCommand('Pair sensor'), 'pair');
+    assert.equal(matchVoiceCommand('retry'), 'retry');
+    assert.equal(matchVoiceCommand('Breathe again'), 'again');
+    assert.equal(matchVoiceCommand('go home'), 'home');
+    assert.equal(matchVoiceCommand('Demo signal'), 'demo');
+    assert.equal(matchVoiceCommand('cycle'), 'cycle');
+    assert.equal(matchVoiceCommand('4-4-4-4'), 'protocol:4-4-4-4');
+    assert.equal(matchVoiceCommand('3 3 3 3'), 'protocol:3-3-3-3');
     assert.equal(matchVoiceCommand('STOP now'), 'stop');
     assert.equal(matchVoiceCommand('too fast'), 'slower');
     assert.equal(matchVoiceCommand('go faster'), 'faster');

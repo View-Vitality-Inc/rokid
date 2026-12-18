@@ -14,6 +14,7 @@ export default {
     title: AGENT_DISPLAY_NAME,
     subtitle: 'Live Biometrics and Guided Breathing',
     ctaLabel: 'START SESSION',
+    voiceCmd: 'Start session',
     instructLine: 'Tap once or say \u201CStart session\u201D',
     disclaimer: DISCLAIMER
   },
@@ -117,8 +118,11 @@ export default {
   <view class="flex-gap"></view>
 
   <view class="cta-row">
-    <view class="cta" bindtap="startSession">
-      <text class="cta-text">{{ctaLabel}}</text>
+    <view class="cta-wrap">
+      <view class="cta" bindtap="startSession">
+        <text class="cta-text">{{ctaLabel}}</text>
+      </view>
+      <text class="voice-cmd">{{voiceCmd}}</text>
     </view>
   </view>
 
@@ -182,12 +186,16 @@ export default {
   min-height: 0;
 }
 
-/* Band 5: START SESSION button — 44px */
+/* Band 5: START SESSION button + voice hint */
 .cta-row {
-  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.cta-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .cta {
   padding: 0 24px;
@@ -203,6 +211,14 @@ export default {
   font-size: 11px;
   font-weight: 500;
   color: #40ff5e;
+}
+.voice-cmd {
+  margin-top: 2px;
+  font-size: 9px;
+  font-style: italic;
+  font-weight: 400;
+  color: rgba(64, 255, 94, 0.48);
+  text-align: center;
 }
 
 /* Band 6: instruction — 16px */

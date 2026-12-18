@@ -17,6 +17,7 @@ import {
   COOLDOWN_MS
 } from '../../lib/constants.js';
 import { createPlatform } from '../../adapters/platform.js';
+import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import {
   collectBleDiagnostics,
   formatBleDiagLines
@@ -34,6 +35,13 @@ const BUTTON_MAP = {
   searching: 'PAIR SENSOR',
   connected: 'BEGIN BREATHING',
   error:     'RETRY'
+};
+
+const VOICE_CMD_MAP = {
+  idle:      'Pair sensor',
+  searching: 'Pair sensor',
+  connected: 'Begin breathing',
+  error:     'Retry'
 };
 
 const PAIR_TIMEOUT_MS = 15000;
@@ -72,6 +80,7 @@ export default {
     statusGlyph: STATUS_MAP.idle.glyph,
     statusLabel: STATUS_MAP.idle.label,
     buttonLabel: BUTTON_MAP.idle,
+    voiceCmd: VOICE_CMD_MAP.idle,
     buttonDisabled: false,
     illustrationDim: false,
     showCanvas: true,
@@ -98,6 +107,15 @@ export default {
       app.globalData.sourceMode = 'mock';
     }
     this._selectArmedAt = Date.now();
+    const self = this;
+    this._speech = createSpeechAdapter({
+      onCommand: (cmd) => self._onVoiceCmd(cmd)
+    });
+    this._speech.start();
+  },
+
+  onUnload() {
+    this._speech?.stop?.();
   },
 
   onReady() {
@@ -106,6 +124,41 @@ export default {
 
   onShow() {
     this._selectArmedAt = Date.now();
+  },
+
+  _onVoiceCmd(cmd) {
+    if (cmd === 'pair' || cmd === 'retry') {
+      if (this.data.selectPhase !== 'none') return;
+      if (this.data.connState === 'searching') return;
+      this._activatePrimary();
+      return;
+    }
+    if (cmd === 'begin' || cmd === 'start') {
+      if (this.data.selectPhase === 'protocol') {
+        this._confirmProtocol();
+      } else if (this.data.selectPhase === 'rounds') {
+        this._confirmRounds();
+      } else if (this.data.connState === 'connected') {
+        this._activatePrimary();
+      }
+      return;
+    }
+    if (cmd && cmd.indexOf('protocol:') === 0) {
+      if (this.data.selectPhase !== 'protocol') return;
+      const id = cmd.slice('protocol:'.length);
+      const idx = BOX_PROTOCOLS.findIndex(function (p) { return p.id === id; });
+      if (idx >= 0) this._selectProtocolRow(idx);
+      return;
+    }
+    if (cmd === 'demo') {
+      if (!this.data.devOverlay) return;
+      this.useDemo();
+      return;
+    }
+    if (cmd === 'cycle') {
+      if (!this.data.devOverlay) return;
+      this.cycleScenario();
+    }
   },
 
   _drawSensorIllustration() {
@@ -189,6 +242,7 @@ export default {
       statusGlyph: s.glyph,
       statusLabel: s.label,
       buttonLabel: BUTTON_MAP[state] || 'PAIR SENSOR',
+      voiceCmd: VOICE_CMD_MAP[state] || VOICE_CMD_MAP.idle,
       buttonDisabled: isSearching,
       illustrationDim: isSearching,
       showCanvas: state !== 'connected',
@@ -602,7 +656,10 @@ export default {
         <view class="proto-marker">
           <view ink:if="{{protocolIdx === index}}" class="proto-marker-active"></view>
         </view>
-        <text class="proto-label {{protocolIdx === index ? 'proto-label-active' : ''}}">{{item.label}}</text>
+        <view class="proto-label-col">
+          <text class="proto-label {{protocolIdx === index ? 'proto-label-active' : ''}}">{{item.label}}</text>
+          <text class="voice-cmd">{{item.label}}</text>
+        </view>
         <view class="proto-spacer"></view>
         <text class="proto-cycle">{{item.cycleS}}s / round</text>
       </view>
@@ -625,8 +682,11 @@ export default {
 
   <!-- Band: CTA button (pair/idle/error states only) -->
   <view class="cta-row" ink:if="{{selectPhase === 'none'}}">
-    <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}}" bindtap="_activatePrimary">
-      <text class="cta-text">{{buttonLabel}}</text>
+    <view class="cta-wrap">
+      <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}}" bindtap="_activatePrimary">
+        <text class="cta-text">{{buttonLabel}}</text>
+      </view>
+      <text class="voice-cmd">{{voiceCmd}}</text>
     </view>
   </view>
 
@@ -645,8 +705,14 @@ export default {
   <view ink:if="{{devOverlay}}" class="dev-overlay">
     <text class="dev-text">{{devText}}</text>
     <view class="dev-buttons">
-      <view class="dev-btn" bindtap="useDemo"><text class="dev-btn-text">Demo signal</text></view>
-      <view class="dev-btn" bindtap="cycleScenario"><text class="dev-btn-text">Cycle: {{scenario}}</text></view>
+      <view class="dev-btn-wrap">
+        <view class="dev-btn" bindtap="useDemo"><text class="dev-btn-text">Demo signal</text></view>
+        <text class="voice-cmd">Demo signal</text>
+      </view>
+      <view class="dev-btn-wrap">
+        <view class="dev-btn" bindtap="cycleScenario"><text class="dev-btn-text">Cycle: {{scenario}}</text></view>
+        <text class="voice-cmd">Cycle</text>
+      </view>
     </view>
     <text class="dev-hint">Backspace closes</text>
   </view>
@@ -751,14 +817,15 @@ export default {
   gap: 8px;
 }
 .proto-row {
-  height: 36px;
+  min-height: 36px;
   display: flex;
   flex-direction: row;
   align-items: center;
   border: 2px solid transparent;
   border-radius: 4px;
-  padding: 0 12px;
+  padding: 2px 12px;
   background-color: rgba(0,0,0,0);
+  box-sizing: border-box;
 }
 /* Selected treatment applied via inner marker + label brightness
    (border stays transparent on all rows to avoid geometry shift) */
@@ -776,8 +843,14 @@ export default {
   background-color: #40ff5e;
   border-radius: 2px;
 }
-.proto-label {
+.proto-label-col {
   margin-left: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+.proto-label {
   font-size: 16px;
   font-weight: 500;
   font-family: monospace;
@@ -842,12 +915,16 @@ export default {
   min-height: 0;
 }
 
-/* Band: CTA button — 44px (pair states only) */
+/* Band: CTA button + voice hint (pair states only) */
 .cta-row {
-  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.cta-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .cta {
   padding: 0 24px;
@@ -869,6 +946,14 @@ export default {
 }
 .cta.cta-disabled .cta-text {
   color: rgba(64,255,94,0.24);
+}
+.voice-cmd {
+  margin-top: 2px;
+  font-size: 9px;
+  font-style: italic;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+  text-align: center;
 }
 
 /* Band: hint line — 24px (selection phases) */
@@ -927,6 +1012,11 @@ export default {
   display: flex;
   flex-direction: row;
   gap: 10px;
+}
+.dev-btn-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .dev-btn {
   padding: 4px 8px;
