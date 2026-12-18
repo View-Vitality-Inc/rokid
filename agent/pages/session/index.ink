@@ -38,6 +38,7 @@ export default {
     sessionPhase: 'CONNECTING',
     phaseLabel: 'Connecting…',
     countdownText: '',
+    showSkip: false,
     showCanvas: true,
     showError: false,
     errorText: '',
@@ -462,6 +463,7 @@ export default {
       sessionPhase: phase,
       phaseLabel: phaseLabel,
       countdownText: countdown,
+      showSkip: phase === 'BASELINE',
       showCanvas: showCanvas,
       showError: false,
       ringLabel: ringLabel,
@@ -598,7 +600,9 @@ export default {
   // --- Voice commands ---
 
   _onVoiceCmd(cmd) {
-    if (cmd === 'stop') {
+    if (cmd === 'skip') {
+      this.skipBaseline();
+    } else if (cmd === 'stop') {
       // Voice bypasses two-stage temple/click confirm — stop immediately.
       if (this.data.sessionPhase === 'ERROR') return;
       if (this.data.sessionPhase === 'COOLDOWN' || this.data.sessionPhase === 'SUMMARY') {
@@ -610,6 +614,12 @@ export default {
       if (this.data.sessionPhase === 'ERROR') this.retry();
     } else if (cmd === 'slower') this.slower();
     else if (cmd === 'faster') this.faster();
+  },
+
+  skipBaseline() {
+    this._kickSpeech();
+    if (this.data.sessionPhase !== 'BASELINE') return;
+    this._orch?.skipBaseline?.();
   },
 
   slower() {
@@ -733,10 +743,16 @@ export default {
 </script>
 
 <page class="page-root">
-  <!-- Band 1: phase + countdown — 28px -->
+  <!-- Band 1: phase + countdown (+ SKIP under timer during baseline) -->
   <view class="phase-band">
     <text class="phase-label">{{phaseLabel}}</text>
-    <text class="countdown">{{countdownText}}</text>
+    <view class="countdown-col">
+      <text class="countdown">{{countdownText}}</text>
+      <view ink:if="{{showSkip}}" class="skip-wrap" bindtap="skipBaseline">
+        <text class="skip-text">SKIP</text>
+        <text class="voice-cmd">Skip</text>
+      </view>
+    </view>
   </view>
 
   <!-- Band 2: breathing ring canvas / error — 120px -->
@@ -815,13 +831,13 @@ export default {
   align-items: center;
 }
 
-/* Band 1: phase + countdown — 28px */
+/* Band 1: phase + countdown (+ SKIP under timer in baseline) */
 .phase-band {
-  height: 28px;
+  min-height: 28px;
   width: 100%;
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
 }
 .phase-label {
@@ -829,10 +845,30 @@ export default {
   font-weight: 500;
   color: rgba(64,255,94,0.72);
 }
+.countdown-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
 .countdown {
   font-size: 10px;
   font-weight: 400;
   color: rgba(64,255,94,0.48);
+}
+.skip-wrap {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.skip-text {
+  font-size: 9px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.72);
+}
+.skip-wrap .voice-cmd {
+  margin-top: 1px;
+  text-align: right;
 }
 
 /* Band 2: breathing ring / error — 120px */

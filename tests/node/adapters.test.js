@@ -66,6 +66,8 @@ describe('matchVoiceCommand', () => {
     assert.equal(matchVoiceCommand('cycle'), 'cycle');
     assert.equal(matchVoiceCommand('4-4-4-4'), 'protocol:4-4-4-4');
     assert.equal(matchVoiceCommand('3 3 3 3'), 'protocol:3-3-3-3');
+    assert.equal(matchVoiceCommand('skip'), 'skip');
+    assert.equal(matchVoiceCommand('SKIP please'), 'skip');
     assert.equal(matchVoiceCommand('STOP now'), 'stop');
     assert.equal(matchVoiceCommand('too fast'), 'slower');
     assert.equal(matchVoiceCommand('go faster'), 'faster');

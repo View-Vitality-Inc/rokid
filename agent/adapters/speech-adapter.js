@@ -17,6 +17,7 @@
  *   demo signal | demo → demo
  *   cycle → cycle
  *   3-3-3-3 | 4-4-4-4 | 5-5-5-5 → protocol:<id>
+ *   skip → skip (baseline only)
  *   stop | end | finish → stop
  *   slower | too fast → slower
  *   faster | too slow → faster
@@ -33,6 +34,7 @@ export function matchVoiceCommand(transcript) {
   if (/\bhome\b/.test(t)) return 'home';
   if (/demo\s+signal|\bdemo\b/.test(t)) return 'demo';
   if (/\bcycle\b/.test(t)) return 'cycle';
+  if (/\bskip\b/.test(t)) return 'skip';
   const proto = t.match(/\b([345])\s*[-–]?\s*\1\s*[-–]?\s*\1\s*[-–]?\s*\1\b/);
   if (proto) {
     const d = proto[1];
