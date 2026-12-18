@@ -104,11 +104,15 @@ export default {
     roundsEstimate: '',
     roundsBoundary: '',
     selectHint: '',
-    // Nearby Polar H10 scan list (multi-device)
+    // Nearby Polar H10 scan list (multi-device).
+    // showH10List starts true so the pair band is visible even before any hit
+    // (glasses with live BLE previously hid this forever when scan returned 0 devices).
     h10Devices: [],
     h10FocusIdx: 0,
-    showH10List: false,
-    scanNote: '',
+    h10Empty: true,
+    showH10List: true,
+    scanNote: 'Looking for Polar H10\u2026',
+    scanActive: false,
     simulatedScan: false,
     // Connected identity / optional RSSI (protocol screen status band)
     connectedIdentity: '',
@@ -132,7 +136,8 @@ export default {
       onCommand: (cmd) => self._onVoiceCmd(cmd)
     });
     this._speech.start();
-    this._startH10Scan();
+    // Best-effort auto-scan; AIUI prefers a user gesture — PAIR also restarts scan.
+    this._startH10Scan({ reason: 'onload' });
   },
 
   onUnload() {
@@ -153,7 +158,7 @@ export default {
     this._selectArmedAt = Date.now();
     this._kickSpeech();
     if (this.data.selectPhase === 'none' && this.data.connState !== 'connected') {
-      this._startH10Scan();
+      this._startH10Scan({ reason: 'onshow' });
     }
   },
 
@@ -189,12 +194,45 @@ export default {
       clearTimeout(this._simScanTimer);
       this._simScanTimer = null;
     }
+    if (this._emptyScanTimer) {
+      clearTimeout(this._emptyScanTimer);
+      this._emptyScanTimer = null;
+    }
     if (!scan) return;
     try {
       await scan.stop?.();
     } catch (e) {
       /* ignore */
     }
+  },
+
+  _publishH10List(list, extra) {
+    var focus = this.data.h10FocusIdx || 0;
+    if (focus >= list.length) focus = Math.max(0, list.length - 1);
+    var note = extra && extra.scanNote;
+    if (!note) {
+      if (list.length > 1) {
+        note = 'Swipe to choose H10 \u00B7 Pair sensor / click to pair';
+      } else if (list.length === 1) {
+        note = '1 H10 found \u00B7 Pair sensor / click to pair';
+      } else {
+        note = this.data.scanNote || 'Scanning for Polar H10\u2026';
+      }
+    }
+    var patch = {
+      h10Devices: list,
+      h10FocusIdx: focus,
+      h10Empty: list.length === 0,
+      // Keep list band visible during pair even with 0 hits (was the glasses blank-UI bug).
+      showH10List: this.data.selectPhase === 'none' && this.data.connState !== 'connected',
+      scanNote: note,
+      showCanvas: false
+    };
+    if (extra) {
+      if (extra.simulatedScan != null) patch.simulatedScan = extra.simulatedScan;
+      if (extra.scanActive != null) patch.scanActive = extra.scanActive;
+    }
+    this.setData(patch);
   },
 
   _ingestScanHit(rawEvent, bleAdapter) {
@@ -206,30 +244,62 @@ export default {
     if (hit.device) this._deviceMap.set(hit.id, hit.device);
     if (hit.rssi != null) bleAdapter?.markRssiSeen?.();
     const list = upsertH10ScanHit(this.data.h10Devices || [], hit);
-    var focus = this.data.h10FocusIdx || 0;
-    if (focus >= list.length) focus = Math.max(0, list.length - 1);
-    this.setData({
-      h10Devices: list,
-      h10FocusIdx: focus,
-      showH10List: list.length > 0,
-      scanNote:
-        list.length > 1
-          ? 'Swipe to choose H10 \u00B7 Pair sensor / click to pair'
-          : list.length === 1
-            ? '1 H10 found \u00B7 Pair sensor / click to pair'
-            : this.data.scanNote
-    });
+    this._publishH10List(list, { scanActive: true });
   },
 
-  async _startH10Scan() {
+  async _seedRememberedH10s(ble) {
+    try {
+      const remembered = await ble.getDevices();
+      if (!Array.isArray(remembered) || !remembered.length) return;
+      var list = this.data.h10Devices || [];
+      for (var i = 0; i < remembered.length; i++) {
+        var d = remembered[i];
+        var hit = normalizeScanEvent({ device: d });
+        if (!hit.id) continue;
+        if (hit.name && !isPolarH10Candidate(hit.name) && !/^polar/i.test(hit.name)) {
+          continue;
+        }
+        if (!hit.name) hit.name = POLAR_H10_DISPLAY_NAME;
+        this._deviceMap.set(hit.id, d);
+        list = upsertH10ScanHit(list, hit);
+      }
+      if (list.length) {
+        this._publishH10List(list, {
+          scanNote: 'Remembered H10(s) \u00B7 scanning for more\u2026',
+          scanActive: true
+        });
+      }
+    } catch (e) {
+      /* ignore */
+    }
+  },
+
+  /**
+   * Start / restart H10 discovery.
+   * AIUI docs: scanning usually needs user interaction — PAIR / temple Enter
+   * pass { fromGesture: true }. onLoad still tries, but must not hide the list
+   * band while waiting for hits.
+   */
+  async _startH10Scan(opts) {
+    opts = opts || {};
     if (this._scanStarting) return;
     if (this.data.connState === 'connected') return;
+    if (this.data.selectPhase !== 'none') return;
     this._scanStarting = true;
     await this._stopH10Scan();
-    this._deviceMap = new Map();
+    if (!this._deviceMap) this._deviceMap = new Map();
 
     const platform = createPlatform();
     const ble = platform.bluetooth;
+
+    // Always reveal the list band immediately (empty state counts).
+    this._publishH10List(this.data.h10Devices || [], {
+      scanNote: opts.fromGesture
+        ? 'Scanning for Polar H10\u2026'
+        : 'Looking for Polar H10\u2026',
+      scanActive: true,
+      simulatedScan: false
+    });
 
     if (!ble.available() || !ble.canScan?.()) {
       // Simulator / missing hardware — seed selectable fake H10s (incl. RSSI).
@@ -248,22 +318,16 @@ export default {
           }
         });
       });
-      this.setData({
-        h10Devices: list,
-        h10FocusIdx: 0,
-        showH10List: true,
+      this._publishH10List(list, {
         simulatedScan: true,
+        scanActive: false,
         scanNote: 'Simulated H10s (no BLE) \u00B7 Swipe \u00B7 Pair sensor'
       });
       this._scanStarting = false;
       return;
     }
 
-    this.setData({
-      simulatedScan: false,
-      scanNote: 'Scanning for Polar H10\u2026',
-      showH10List: (this.data.h10Devices || []).length > 0
-    });
+    await this._seedRememberedH10s(ble);
 
     try {
       const scan = await ble.scanDevices();
@@ -273,20 +337,40 @@ export default {
         if (self._scanSession !== scan) return;
         self._ingestScanHit(event, ble);
       });
+      // If still empty after a short window, surface explicit empty copy (not blank illustration).
+      if (this._emptyScanTimer) clearTimeout(this._emptyScanTimer);
+      this._emptyScanTimer = setTimeout(function () {
+        if (self._scanSession !== scan) return;
+        if ((self.data.h10Devices || []).length) return;
+        self.setData({
+          scanNote:
+            'No H10 yet \u2014 wear moist strap, quit Polar app, click PAIR to rescan'
+        });
+      }, 4000);
     } catch (err) {
-      // Fall back to simulated list so Studio still exercises selection UX.
-      const list = createSimulatedH10List();
-      list.forEach((d) => this._deviceMap.set(d.id, { id: d.id, name: d.name, rssi: d.rssi }));
-      this.setData({
-        h10Devices: list,
-        h10FocusIdx: 0,
-        showH10List: true,
-        simulatedScan: true,
-        scanNote:
-          'Scan failed \u2014 simulated list (' +
-          String(err && err.message || err) +
-          ')'
-      });
+      // Keep any remembered devices; only simulate when the list is still empty.
+      if ((this.data.h10Devices || []).length === 0) {
+        const list = createSimulatedH10List();
+        list.forEach((d) =>
+          this._deviceMap.set(d.id, { id: d.id, name: d.name, rssi: d.rssi })
+        );
+        this._publishH10List(list, {
+          simulatedScan: true,
+          scanActive: false,
+          scanNote:
+            'Scan failed \u2014 simulated list (' +
+            String(err && err.message || err) +
+            ')'
+        });
+      } else {
+        this.setData({
+          scanActive: false,
+          scanNote:
+            'Live scan failed \u2014 using remembered (' +
+            String(err && err.message || err) +
+            ')'
+        });
+      }
     }
     this._scanStarting = false;
   },
@@ -460,8 +544,13 @@ export default {
       patch.selectHint = 'Swipe to choose \u00B7 Click to select \u00B7 Double-click to exit';
       patch.statusLabel = 'Connected';
       patch.showH10List = false;
+      patch.scanActive = false;
+      patch.h10Empty = true;
     } else {
       patch.selectPhase = 'none';
+      // Restore list band whenever we leave connected (idle/searching/error).
+      patch.showH10List = true;
+      patch.showCanvas = false;
       if (state !== 'searching') {
         patch.connectedIdentity = '';
         this._clearRssi();
@@ -615,11 +704,19 @@ export default {
     if (this.data.connState === 'searching') return;
     const platform = createPlatform();
     const app = getApp();
-    const focused = this._focusedH10();
     const ble = platform.bluetooth;
 
+    // User gesture: restart scan (AIUI usually requires interaction for discovery).
+    await this._startH10Scan({ fromGesture: true, reason: 'pair' });
+
+    var focused = this._focusedH10();
     this._setConnState('searching');
-    this.setData({ statusLabel: focused ? 'Pairing ' + focused.label + '\u2026' : 'Pick H10\u2026' });
+    // Keep list visible while pairing so status isn't a blank illustration.
+    this.setData({
+      showH10List: true,
+      showCanvas: false,
+      statusLabel: focused ? 'Pairing ' + focused.label + '\u2026' : 'Pick H10\u2026'
+    });
 
     let timeoutId = null;
     const timeoutPromise = new Promise((_, reject) => {
@@ -632,6 +729,7 @@ export default {
       let device = null;
       let fromScan = false;
 
+      focused = this._focusedH10();
       if (focused && this._deviceMap && this._deviceMap.has(focused.id)) {
         device = this._deviceMap.get(focused.id);
         fromScan = true;
@@ -961,10 +1059,11 @@ export default {
     </view>
   </view>
 
-  <!-- Nearby Polar H10 selectable list (multi-device) -->
+  <!-- Nearby Polar H10 selectable list (multi-device). Shown even while empty. -->
   <view class="h10-band" ink:if="{{selectPhase === 'none' && showH10List}}">
     <text class="h10-scan-note">{{scanNote}}</text>
-    <view class="h10-list">
+    <text ink:if="{{h10Empty}}" class="h10-empty">No sensors listed yet</text>
+    <view class="h10-list" ink:if="{{!h10Empty}}">
       <view ink:for="{{h10Devices}}" ink:key="id" class="h10-row" bindtap="_selectH10Row" data-index="{{index}}">
         <view class="h10-marker">
           <view ink:if="{{h10FocusIdx === index}}" class="h10-marker-active"></view>
@@ -1111,6 +1210,13 @@ export default {
   color: rgba(64,255,94,0.48);
   text-align: center;
   margin-bottom: 4px;
+}
+.h10-empty {
+  font-size: 12px;
+  font-family: monospace;
+  color: rgba(64,255,94,0.4);
+  text-align: center;
+  margin-top: 12px;
 }
 .h10-list {
   width: 100%;
