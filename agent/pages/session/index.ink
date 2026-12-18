@@ -9,6 +9,8 @@
 import { MockHeartRateSource } from '../../lib/mock-heart-rate-source.js';
 import { BleHeartRateSource } from '../../lib/ble-heart-rate-source.js';
 import { SessionOrchestrator } from '../../lib/session-orchestrator.js';
+import { SessionGraphModel } from '../../lib/session-timeseries.js';
+import { drawScrollingSeries, flushCanvas } from '../../lib/session-graph-draw.js';
 import { BOX_PROTOCOLS } from '../../lib/constants.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import {
@@ -18,6 +20,12 @@ import {
   TEMPLE_SWIPE_DEBOUNCE_MS
 } from '../../lib/hardware-debug.js';
 
+/** Dual timeseries canvases (~85% of 480px width), stacked under breath ring. */
+const GRAPH_W = 408;
+const GRAPH_H = 40;
+/** Stable redraw cadence — smooth scroll over true real-time. */
+const GRAPH_TICK_MS = 100;
+
 function fmtMs(ms) {
   if (ms == null || !Number.isFinite(ms)) return '--:--';
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -26,7 +34,8 @@ function fmtMs(ms) {
   return String(m) + ':' + String(r).padStart(2, '0');
 }
 
-function fmtRmssd(v) {
+/** Display helper — value is RMSSD ms; UI label is HRV. */
+function fmtHrv(v) {
   return v == null || !Number.isFinite(v) ? '—' : String(Math.round(v));
 }
 
@@ -45,7 +54,7 @@ export default {
     ringLabel: '',
     hrText: '—',
     hrFreshness: 'connecting',
-    rmssdText: '—',
+    hrvText: '—',
     trendText: '',
     rateText: '—',
     timingText: '',
@@ -57,6 +66,7 @@ export default {
     statusGlyph: '\u25CB',
     statusLabel: 'connecting',
     showDemo: false,
+    showGraphs: true,
     devOverlay: false,
     devText: ''
   },
@@ -70,6 +80,8 @@ export default {
     this._mode = mode;
     this._lastError = null;
     this._rafId = null;
+    this._graphTimer = null;
+    this._graphs = new SessionGraphModel();
     this._stopConfirmTimer = null;
     this._lastEnterAt = 0;
 
@@ -133,10 +145,12 @@ export default {
       console.warn(err);
     });
     this._armUiTick();
+    this._armGraphTick();
   },
 
   onReady() {
     this._drawStaticRing();
+    this._paintGraphs();
   },
 
   onShow() {
@@ -168,6 +182,51 @@ export default {
       this._uiTimer = setTimeout(tick, 250);
     };
     this._uiTimer = setTimeout(tick, 250);
+  },
+
+  /** Buffered graph redraw — stable cadence, decoupled from BLE jitter. */
+  _armGraphTick() {
+    const tick = () => {
+      if (this._aborted || this._suppressSummaryNav) return;
+      this._paintGraphs();
+      this._graphTimer = setTimeout(tick, GRAPH_TICK_MS);
+    };
+    this._graphTimer = setTimeout(tick, GRAPH_TICK_MS);
+  },
+
+  _paintGraphs() {
+    if (!this._graphs || !this.data.showGraphs) return;
+    if (typeof wx === 'undefined' || !wx.createCanvasContext) return;
+    const now = Date.now();
+    const frame = this._graphs.frame(now);
+    const bpmCtx = wx.createCanvasContext('bpmGraph');
+    const hrvCtx = wx.createCanvasContext('hrvGraph');
+    if (bpmCtx) {
+      drawScrollingSeries(bpmCtx, {
+        width: GRAPH_W,
+        height: GRAPH_H,
+        now: frame.now,
+        visibleMs: frame.visibleMs,
+        points: frame.bpm.points,
+        yMin: frame.bpm.y.min,
+        yMax: frame.bpm.y.max,
+        label: 'BPM'
+      });
+      flushCanvas(bpmCtx);
+    }
+    if (hrvCtx) {
+      drawScrollingSeries(hrvCtx, {
+        width: GRAPH_W,
+        height: GRAPH_H,
+        now: frame.now,
+        visibleMs: frame.visibleMs,
+        points: frame.hrv.points,
+        yMin: frame.hrv.y.min,
+        yMax: frame.hrv.y.max,
+        label: 'HRV'
+      });
+      flushCanvas(hrvCtx);
+    }
   },
 
   // --- Breathing ring canvas ---
@@ -353,6 +412,15 @@ export default {
   _applySnap(snap) {
     if (!snap || this._suppressSummaryNav) return;
 
+    const sampleT =
+      this._source?.getLastSample?.()?.t != null
+        ? this._source.getLastSample().t
+        : Date.now();
+    this._graphs?.ingest(
+      { t: sampleT, hrBpm: snap.hrBpm, rmssd: snap.rmssd },
+      sampleT
+    );
+
     // Error / abort detection
     if (snap.phase === 'SUMMARY' && (snap.summary?.aborted || snap.summary?.reason === 'sensor_disconnect')) {
       this._setSessionError('Sensor disconnected');
@@ -383,7 +451,7 @@ export default {
       freshness = 'live';
     }
 
-    // RMSSD trend
+    // HRV (= RMSSD) trend vs baseline
     let trend = '';
     if (snap.rmssd != null && snap.baselineRmssd != null) {
       if (snap.rmssd > snap.baselineRmssd + 1) trend = '\u25B2';
@@ -450,12 +518,12 @@ export default {
 
     const showCanvas = phase !== 'SUMMARY';
 
-    // RMSSD text
-    let rmssdText;
+    // HRV text (RMSSD ms under the hood)
+    let hrvText;
     if (phase === 'BASELINE' || phase === 'CONNECTING') {
-      rmssdText = snap.rmssd != null ? fmtRmssd(snap.rmssd) : 'measuring…';
+      hrvText = snap.rmssd != null ? fmtHrv(snap.rmssd) : 'measuring…';
     } else {
-      rmssdText = fmtRmssd(snap.rmssd);
+      hrvText = fmtHrv(snap.rmssd);
     }
 
     const patch = {
@@ -464,11 +532,12 @@ export default {
       countdownText: countdown,
       showSkip: phase === 'BASELINE',
       showCanvas: showCanvas,
+      showGraphs: showCanvas && !this.data.showError,
       showError: false,
       ringLabel: ringLabel,
       hrText: snap.hrBpm != null ? String(snap.hrBpm) : '—',
       hrFreshness: freshness,
-      rmssdText: rmssdText,
+      hrvText: hrvText,
       trendText: trend,
       rateText: rate,
       timingText: timing,
@@ -513,6 +582,7 @@ export default {
     this.setData({
       sessionPhase: 'ERROR',
       showCanvas: false,
+      showGraphs: false,
       showError: true,
       errorText: message || 'Sensor disconnected',
       buttonLabel: 'RETRY',
@@ -580,16 +650,18 @@ export default {
       errorText: '',
       hrText: '—',
       hrFreshness: 'connecting',
-      rmssdText: '—',
+      hrvText: '—',
       trendText: '',
       rateText: '—',
       timingText: '',
       buttonLabel: 'STOP',
       stopArmed: false,
       stopHint: '',
+      showGraphs: true,
       statusGlyph: '\u25CB',
       statusLabel: 'connecting'
     });
+    this._graphs?.clear();
     this._initSource(mode, scenario, null);
   },
 
@@ -724,6 +796,8 @@ export default {
   _tearDown() {
     if (this._uiTimer) clearTimeout(this._uiTimer);
     this._uiTimer = null;
+    if (this._graphTimer) clearTimeout(this._graphTimer);
+    this._graphTimer = null;
     this._stopRaf();
     this._clearStopConfirm();
     this._speech?.stop?.();
@@ -752,7 +826,7 @@ export default {
     </view>
   </view>
 
-  <!-- Band 2: breathing ring canvas / error — 120px -->
+  <!-- Band 2: breathing ring canvas / error — 88px -->
   <view class="ring-band">
     <canvas ink:if="{{showCanvas}}" id="breathCanvas" class="breath-canvas" width="120" height="120"></canvas>
     <view ink:if="{{showError}}" class="error-display">
@@ -762,41 +836,36 @@ export default {
     </view>
   </view>
 
-  <!-- Band 3: HR reading + freshness — 32px -->
+  <!-- Band 3: dual scrolling BPM + HRV graphs (~85% width, stacked) -->
+  <view ink:if="{{showGraphs}}" class="graphs-band">
+    <canvas id="bpmGraph" class="graph-canvas" width="408" height="40"></canvas>
+    <canvas id="hrvGraph" class="graph-canvas" width="408" height="40"></canvas>
+  </view>
+
+  <!-- Band 4: compact HR + HRV readings -->
   <view class="hr-band">
     <text class="hr-value">{{hrText}}</text>
     <text class="hr-unit">bpm</text>
+    <text class="hrv-inline">HRV {{hrvText}} ms {{trendText}}</text>
     <view class="flex-spacer"></view>
     <text class="hr-freshness">{{hrFreshness}}</text>
   </view>
 
-  <!-- Band 4: RMSSD + trend — 24px -->
-  <view class="rmssd-band">
-    <text class="rmssd-label">RMSSD</text>
-    <text class="rmssd-value">{{rmssdText}}</text>
-    <text class="rmssd-unit">ms</text>
-    <view class="flex-spacer"></view>
-    <text class="trend">{{trendText}}</text>
-  </view>
-
-  <!-- Band 5: rate + timing — 20px -->
+  <!-- Band 5: rate + timing -->
   <view class="rate-band">
     <text class="rate">{{rateText}}</text>
     <view class="flex-spacer"></view>
     <text class="timing">{{timingText}}</text>
   </view>
 
-  <!-- Band 6: flex gap — 36px -->
-  <view class="flex-gap"></view>
-
-  <!-- Band 7: primary button — 44px -->
+  <!-- Band 6: primary button -->
   <view class="cta-row">
     <view class="cta" bindtap="_handleEnter">
       <text class="cta-text">{{buttonLabel}}</text>
     </view>
   </view>
 
-  <!-- Band 8: status line — 24px -->
+  <!-- Band 7: status line -->
   <view class="status-band">
     <text class="status-glyph">{{statusGlyph}}</text>
     <text class="status-label">{{statusLabel}}</text>
@@ -872,18 +941,19 @@ export default {
   color: #40ff5e;
 }
 
-/* Band 2: breathing ring / error — 120px */
+/* Band 2: breathing ring / error — compressed to fit graphs */
 .ring-band {
-  height: 120px;
+  height: 88px;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
+  overflow: hidden;
 }
 .breath-canvas {
-  width: 120px;
-  height: 120px;
+  width: 88px;
+  height: 88px;
 }
 .error-display {
   display: flex;
@@ -909,25 +979,47 @@ export default {
   color: rgba(64,255,94,0.48);
 }
 
-/* Band 3: HR reading + freshness — 32px */
+/* Band 3: dual BPM + HRV graphs — ~85% width, centered, stacked */
+.graphs-band {
+  width: 408px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: center;
+}
+.graph-canvas {
+  width: 408px;
+  height: 40px;
+}
+
+/* Band 4: compact HR + HRV readings */
 .hr-band {
-  height: 32px;
+  height: 26px;
   width: 100%;
   display: flex;
   flex-direction: row;
   align-items: baseline;
 }
 .hr-value {
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 500;
   font-family: monospace;
   color: #40ff5e;
 }
 .hr-unit {
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 400;
   color: rgba(64,255,94,0.72);
+}
+.hrv-inline {
+  margin-left: 12px;
+  font-size: 11px;
+  font-weight: 400;
+  font-family: monospace;
+  color: rgba(64,255,94,0.6);
 }
 .hr-freshness {
   font-size: 10px;
@@ -935,54 +1027,22 @@ export default {
   color: rgba(64,255,94,0.48);
 }
 
-/* Band 4: RMSSD + trend — 24px */
-.rmssd-band {
-  height: 24px;
-  width: 100%;
-  display: flex;
-  flex-direction: row;
-  align-items: baseline;
-}
-.rmssd-label {
-  font-size: 10px;
-  font-weight: 400;
-  color: rgba(64,255,94,0.48);
-}
-.rmssd-value {
-  margin-left: 4px;
-  font-size: 13px;
-  font-weight: 500;
-  font-family: monospace;
-  color: rgba(64,255,94,0.72);
-}
-.rmssd-unit {
-  margin-left: 2px;
-  font-size: 10px;
-  font-weight: 400;
-  color: rgba(64,255,94,0.48);
-}
-.trend {
-  font-size: 13px;
-  font-weight: 500;
-  color: rgba(64,255,94,0.72);
-}
-
-/* Band 5: rate + timing — 20px */
+/* Band 5: rate + timing */
 .rate-band {
-  height: 20px;
+  height: 16px;
   width: 100%;
   display: flex;
   flex-direction: row;
   align-items: center;
 }
 .rate {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 400;
   font-family: monospace;
   color: rgba(64,255,94,0.72);
 }
 .timing {
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 400;
   color: rgba(64,255,94,0.48);
 }
@@ -992,15 +1052,9 @@ export default {
   flex: 1 1 auto;
 }
 
-/* Band 6: flex gap — 36px */
-.flex-gap {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* Band 7: primary button — 44px */
+/* Band 6: primary button */
 .cta-row {
-  height: 44px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
