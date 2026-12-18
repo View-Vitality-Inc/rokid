@@ -18,6 +18,7 @@ import {
 } from '../../lib/session-graph-draw.js';
 import { BOX_PROTOCOLS } from '../../lib/constants.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
+import { exitAgent } from '../../adapters/exit-agent.js';
 import {
   extractKeyCode,
   formatSessionDebugLines,
@@ -695,6 +696,18 @@ export default {
   // --- Voice commands ---
 
   _onVoiceCmd(cmd) {
+    if (cmd === 'exit') {
+      const self = this;
+      exitAgent({
+        speech: this._speech,
+        beforeExit() {
+          self._clearStopConfirm?.();
+          self._orch?.stop?.('user_exit');
+          self._stopRaf?.();
+        }
+      });
+      return;
+    }
     if (cmd === 'skip') {
       this.skipBaseline();
     } else if (cmd === 'stop') {

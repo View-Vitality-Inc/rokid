@@ -18,6 +18,7 @@ import {
 } from '../../lib/constants.js';
 import { createPlatform } from '../../adapters/platform.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
+import { exitAgent } from '../../adapters/exit-agent.js';
 import {
   collectBleDiagnostics,
   formatBleDiagLines,
@@ -411,6 +412,16 @@ export default {
   },
 
   _onVoiceCmd(cmd) {
+    if (cmd === 'exit') {
+      const self = this;
+      exitAgent({
+        speech: this._speech,
+        beforeExit() {
+          self._stopH10Scan?.();
+        }
+      });
+      return;
+    }
     if (cmd === 'pair' || cmd === 'retry') {
       if (this.data.selectPhase !== 'none') return;
       if (this.data.connState === 'searching') return;

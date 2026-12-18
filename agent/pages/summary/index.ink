@@ -9,6 +9,7 @@
 import { createTtsAdapter, buildSummarySpeech } from '../../adapters/tts-adapter.js';
 import { createStorageAdapter } from '../../adapters/storage-adapter.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
+import { exitAgent } from '../../adapters/exit-agent.js';
 import { HistoryStore } from '../../lib/history-store.js';
 import {
   DUAL_GRAPH_GAP,
@@ -89,6 +90,10 @@ export default {
     var self = this;
     this._speech = createSpeechAdapter({
       onCommand: function (cmd) {
+        if (cmd === 'exit') {
+          exitAgent({ speech: self._speech });
+          return;
+        }
         if (cmd === 'again') {
           self.again();
         } else if (cmd === 'home') {

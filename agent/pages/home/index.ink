@@ -8,6 +8,7 @@
 <script setup>
 import { DISCLAIMER, AGENT_DISPLAY_NAME } from '../../lib/constants.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
+import { exitAgent } from '../../adapters/exit-agent.js';
 
 export default {
   data: {
@@ -25,6 +26,10 @@ export default {
     const self = this;
     this._speech = createSpeechAdapter({
       onCommand: (cmd) => {
+        if (cmd === 'exit') {
+          exitAgent({ speech: self._speech });
+          return;
+        }
         if (cmd === 'start' || cmd === 'begin') self.startSession();
       }
     });
