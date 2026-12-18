@@ -263,32 +263,47 @@ export class SessionOrchestrator {
     }
   }
 
+  /**
+   * End baseline immediately and enter PACED (same transition as timer expiry).
+   * @returns {boolean} true if baseline was skipped
+   */
+  skipBaseline() {
+    if (this._ended || this.phase !== SessionPhase.BASELINE) return false;
+    this._enterPacedFromBaseline(this.now());
+    this._emit();
+    return true;
+  }
+
+  _enterPacedFromBaseline(t) {
+    this.baselineHr =
+      this._hrCount > 0 ? this._hrSum / this._hrCount : this.lastSample?.hrBpm ?? null;
+    if (this._baselineRmssdSamples.length) {
+      const s = this._baselineRmssdSamples;
+      this.baselineRmssd = s.reduce((a, b) => a + b, 0) / s.length;
+    } else {
+      this.baselineRmssd = computeRmssd(this.rrBuffer.values()).rmssd;
+    }
+    this.phase = SessionPhase.PACED;
+    this.phaseStartedAt = t;
+    this._lastAdaptAt = t;
+    if (this.protocol) {
+      this.pacer.reset();
+    } else {
+      this.pacer.reset(DEFAULT_RATE_BPM);
+    }
+    // Wire mock RSA to live pacer phase when source supports it
+    if ('getPacerPhase' in this.source) {
+      this.source.getPacerPhase = () =>
+        this.phase === SessionPhase.PACED || this.phase === SessionPhase.COOLDOWN
+          ? this.pacer.snapshot()
+          : null;
+    }
+  }
+
   _maybeAdvancePhase(t) {
     if (this.phase === SessionPhase.BASELINE) {
       if (t - this.phaseStartedAt >= this.baselineMs) {
-        this.baselineHr =
-          this._hrCount > 0 ? this._hrSum / this._hrCount : this.lastSample?.hrBpm ?? null;
-        if (this._baselineRmssdSamples.length) {
-          const s = this._baselineRmssdSamples;
-          this.baselineRmssd = s.reduce((a, b) => a + b, 0) / s.length;
-        } else {
-          this.baselineRmssd = computeRmssd(this.rrBuffer.values()).rmssd;
-        }
-        this.phase = SessionPhase.PACED;
-        this.phaseStartedAt = t;
-        this._lastAdaptAt = t;
-        if (this.protocol) {
-          this.pacer.reset();
-        } else {
-          this.pacer.reset(DEFAULT_RATE_BPM);
-        }
-        // Wire mock RSA to live pacer phase when source supports it
-        if ('getPacerPhase' in this.source) {
-          this.source.getPacerPhase = () =>
-            this.phase === SessionPhase.PACED || this.phase === SessionPhase.COOLDOWN
-              ? this.pacer.snapshot()
-              : null;
-        }
+        this._enterPacedFromBaseline(t);
       }
     } else if (this.phase === SessionPhase.PACED) {
       if (t - this.phaseStartedAt >= this.pacedMs) {

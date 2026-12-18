@@ -7,6 +7,7 @@
 
 <script setup>
 import { DISCLAIMER, AGENT_DISPLAY_NAME } from '../../lib/constants.js';
+import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 
 export default {
   data: {
@@ -21,9 +22,30 @@ export default {
     if (app && app.globalData) {
       app.globalData.sourceMode = 'mock';
     }
+    const self = this;
+    this._speech = createSpeechAdapter({
+      onCommand: (cmd) => {
+        if (cmd === 'start' || cmd === 'begin') self.startSession();
+      }
+    });
+    this._speech.start();
+  },
+  onShow() {
+    // Reclaim mic after navigateBack / reLaunch (stacked pages must not keep ASR).
+    this._kickSpeech();
+  },
+  onHide() {
+    // navigateTo leaves this page stacked — release mic so connect can own ASR.
+    this._speech?.stop?.();
+  },
+  onUnload() {
+    this._speech?.stop?.();
   },
   onReady() {
     this._drawFlowerOfLife();
+  },
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
   },
   _drawFlowerOfLife() {
     const ctx = wx.createCanvasContext('flowerCanvas');
@@ -72,17 +94,21 @@ export default {
     const now = Date.now();
     if (this._lastStartAt && now - this._lastStartAt < 400) return;
     this._lastStartAt = now;
+    // Release mic before stack push so connect onLoad/onShow can start ASR.
+    this._speech?.stop?.();
     wx.navigateTo({ url: '/pages/connect/index' });
   },
   onVoiceWakeup(event) {
+    // Wake only arms ASR — button actions come from spoken phrases via speech-adapter.
     try {
       event?.preventDefault?.();
     } catch {
       /* ignore */
     }
-    this.startSession();
+    this._kickSpeech();
   },
   onKeyUp(event) {
+    this._kickSpeech();
     const code = event?.code || event?.key || event?.detail?.code || '';
     if (code === 'Backspace') return;
     if (code === 'Enter' || code === 'enter') {

@@ -8,6 +8,7 @@
 <script setup>
 import { createTtsAdapter, buildSummarySpeech } from '../../adapters/tts-adapter.js';
 import { createStorageAdapter } from '../../adapters/storage-adapter.js';
+import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { HistoryStore } from '../../lib/history-store.js';
 import { DISCLAIMER } from '../../lib/constants.js';
 
@@ -61,6 +62,18 @@ export default {
 
   onLoad() {
     this._armedAt = Date.now();
+    var self = this;
+    this._speech = createSpeechAdapter({
+      onCommand: function (cmd) {
+        if (cmd === 'again') {
+          self.again();
+        } else if (cmd === 'home') {
+          // Voice "Home" → Breath Coach start, independent of highlight.
+          self.goHome();
+        }
+      }
+    });
+    this._speech.start();
 
     var app = getApp();
     var summary = (app && app.globalData && app.globalData.lastSummary) || {
@@ -117,6 +130,19 @@ export default {
 
   onShow() {
     this._armedAt = Date.now();
+    this._kickSpeech();
+  },
+
+  onHide() {
+    this._speech?.stop?.();
+  },
+
+  onUnload() {
+    this._speech?.stop?.();
+  },
+
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
   },
 
   onReady() {
@@ -168,18 +194,41 @@ export default {
   },
 
   again() {
+    this._speech?.stop?.();
     wx.redirectTo({ url: '/pages/connect/index' });
   },
 
+  /** bindtap HOME */
   home() {
-    wx.reLaunch({ url: '/pages/home/index' });
+    this.goHome();
+  },
+
+  /**
+   * Navigate to Breath Coach start (home page). Used by bindtap, temple Enter
+   * when HOME is highlighted, and voice "home".
+   */
+  goHome() {
+    this.setData({ selectedIdx: 1 });
+    this._speech?.stop?.();
+    var url = '/pages/home/index';
+    if (typeof wx.reLaunch === 'function') {
+      wx.reLaunch({
+        url: url,
+        fail: function () {
+          wx.redirectTo({ url: url });
+        }
+      });
+    } else {
+      wx.redirectTo({ url: url });
+    }
   },
 
   _activateSelected() {
     if (this.data.selectedIdx === 0) {
       this.again();
     } else {
-      this.home();
+      // Temple Enter with HOME highlighted → Breath Coach start
+      this.goHome();
     }
   },
 
@@ -189,15 +238,17 @@ export default {
   },
 
   onVoiceWakeup(event) {
+    // Wake only arms ASR — button actions come from spoken phrases via speech-adapter.
     try {
       event && event.preventDefault && event.preventDefault();
     } catch (e) {
       /* ignore */
     }
-    this._activateSelected();
+    this._kickSpeech();
   },
 
   onKeyUp(event) {
+    this._kickSpeech();
     var code = (event && event.code) || (event && event.key) || (event && event.detail && event.detail.code) || '';
 
     // Phantom key guard — drop keys within 800ms of page arm
@@ -207,12 +258,13 @@ export default {
     if (code === 'Backspace' || code === 'GlobalHook') return;
 
     if (code === 'Enter' || code === 'enter') {
+      // Temple click: activate highlighted button (HOME → goHome)
       this._activateSelected();
       return;
     }
 
     // ArrowUp / ArrowLeft → previous (clamp at 0)
-    // ArrowDown / ArrowRight → next (clamp at 1)
+    // ArrowDown / ArrowRight → next (clamp at 1) — temple swipe highlight
     var isUp = code === 'ArrowUp' || code === 'ArrowLeft';
     var isDown = code === 'ArrowDown' || code === 'ArrowRight';
     if (!isUp && !isDown) return;

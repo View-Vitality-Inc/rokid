@@ -1,9 +1,23 @@
 /**
  * Speech / voice command adapter.
- * Wires as far as Simulator allows; always keep tap fallbacks in pages.
+ * Wires as far as Simulator / glasses allow; always keep tap fallbacks in pages.
  *
- * Phrases (case-insensitive substrings):
- *   start a reset | start | begin → start
+ * AIUI notes (open.rokid.com speech-recognition):
+ *   - recognition.start() should run from a user gesture when possible
+ *   - sessions end → restart via onend while still listening
+ *   - read results via event.resultIndex
+ *
+ * Phrases (case-insensitive; more specific first):
+ *   start session | start a reset | start → start
+ *   begin breathing | begin → begin
+ *   pair sensor | pair → pair
+ *   retry → retry
+ *   breathe again → again
+ *   home → home
+ *   demo signal | demo → demo
+ *   cycle → cycle
+ *   3-3-3-3 | 4-4-4-4 | 5-5-5-5 → protocol:<id>
+ *   skip → skip (baseline only)
  *   stop | end | finish → stop
  *   slower | too fast → slower
  *   faster | too slow → faster
@@ -12,10 +26,24 @@
 export function matchVoiceCommand(transcript) {
   const t = String(transcript || '').toLowerCase().trim();
   if (!t) return null;
-  if (/start\s+a\s+reset|start|begin/.test(t)) return 'start';
+  if (/start\s+session|start\s+a\s+reset/.test(t)) return 'start';
+  if (/begin\s+breathing|\bbegin\b/.test(t)) return 'begin';
+  if (/breathe\s+again/.test(t)) return 'again';
+  if (/pair\s+sensor|\bpair\b/.test(t)) return 'pair';
+  if (/\bretry\b/.test(t)) return 'retry';
+  if (/\bhome\b/.test(t)) return 'home';
+  if (/demo\s+signal|\bdemo\b/.test(t)) return 'demo';
+  if (/\bcycle\b/.test(t)) return 'cycle';
+  if (/\bskip\b/.test(t)) return 'skip';
+  const proto = t.match(/\b([345])\s*[-–]?\s*\1\s*[-–]?\s*\1\s*[-–]?\s*\1\b/);
+  if (proto) {
+    const d = proto[1];
+    return 'protocol:' + d + '-' + d + '-' + d + '-' + d;
+  }
   if (/\bstop\b|\bend\b|finish/.test(t)) return 'stop';
   if (/slower|too\s+fast/.test(t)) return 'slower';
   if (/faster|too\s+slow/.test(t)) return 'faster';
+  if (/\bstart\b/.test(t)) return 'start';
   return null;
 }
 
@@ -36,40 +64,100 @@ export function createSpeechAdapter(opts = {}) {
 
   let recognition = null;
   let active = false;
+  let wantListen = false;
+
+  function wire(rec) {
+    rec.lang = 'en-US';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (event) => {
+      const idx =
+        typeof event.resultIndex === 'number'
+          ? event.resultIndex
+          : event.results.length - 1;
+      const result = event.results?.[idx];
+      if (!result || (result.isFinal === false)) return;
+      const transcript = (result[0] && result[0].transcript) || '';
+      const cmd = matchVoiceCommand(transcript);
+      if (cmd) opts.onCommand?.(cmd, transcript);
+    };
+    rec.onerror = () => {
+      active = false;
+      /* Simulator/glasses may deny mic — pages keep tap fallbacks */
+    };
+    rec.onend = () => {
+      active = false;
+      if (!wantListen || !Ctor) return;
+      try {
+        rec.start();
+        active = true;
+      } catch {
+        /* need a later user gesture — pages call start()/kick() again */
+      }
+    };
+  }
+
+  function tryStart() {
+    if (!Ctor || !wantListen) return { ok: Boolean(Ctor), active };
+    if (active) return { ok: true, active: true };
+    try {
+      if (!recognition) {
+        recognition = new Ctor();
+        wire(recognition);
+      }
+      recognition.start();
+      active = true;
+      return { ok: true, active: true };
+    } catch {
+      // Stale instance (e.g. previous page still held the mic) — drop and retry once.
+      active = false;
+      recognition = null;
+      try {
+        recognition = new Ctor();
+        wire(recognition);
+        recognition.start();
+        active = true;
+        return { ok: true, active: true };
+      } catch {
+        active = false;
+        recognition = null;
+        return { ok: false, active: false };
+      }
+    }
+  }
 
   return {
     available() {
       return Boolean(Ctor);
     },
+    /** Prefer calling from a user gesture (tap / key / wakeup) as well as onLoad. */
     start() {
-      if (!Ctor || active) return { ok: Boolean(Ctor), active };
-      try {
-        recognition = new Ctor();
-        recognition.continuous = true;
-        recognition.interimResults = false;
-        recognition.onresult = (event) => {
-          const last = event.results[event.results.length - 1];
-          const transcript = last?.[0]?.transcript || '';
-          const cmd = matchVoiceCommand(transcript);
-          if (cmd) opts.onCommand?.(cmd, transcript);
-        };
-        recognition.onerror = () => {
-          /* Simulator may lack mic — pages keep tap fallbacks */
-        };
-        recognition.start();
-        active = true;
-        return { ok: true, active };
-      } catch {
-        return { ok: false, active: false };
-      }
+      wantListen = true;
+      return tryStart();
+    },
+    /**
+     * Re-enter listening after hide/show or wake. Forces a fresh recognizer when idle
+     * so a stacked previous page cannot leave us with a dead instance.
+     */
+    kick() {
+      wantListen = true;
+      if (!active) recognition = null;
+      return tryStart();
     },
     stop() {
+      wantListen = false;
+      active = false;
+      try {
+        recognition?.abort?.();
+      } catch {
+        /* ignore */
+      }
       try {
         recognition?.stop?.();
       } catch {
         /* ignore */
       }
-      active = false;
+      recognition = null;
     },
   };
 }

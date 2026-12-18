@@ -17,6 +17,7 @@ import {
   COOLDOWN_MS
 } from '../../lib/constants.js';
 import { createPlatform } from '../../adapters/platform.js';
+import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import {
   collectBleDiagnostics,
   formatBleDiagLines
@@ -98,6 +99,20 @@ export default {
       app.globalData.sourceMode = 'mock';
     }
     this._selectArmedAt = Date.now();
+    const self = this;
+    this._speech = createSpeechAdapter({
+      onCommand: (cmd) => self._onVoiceCmd(cmd)
+    });
+    this._speech.start();
+  },
+
+  onUnload() {
+    this._speech?.stop?.();
+  },
+
+  onHide() {
+    // Release mic when covered by session (or leaving stack) so the visible page owns ASR.
+    this._speech?.stop?.();
   },
 
   onReady() {
@@ -106,6 +121,47 @@ export default {
 
   onShow() {
     this._selectArmedAt = Date.now();
+    this._kickSpeech();
+  },
+
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
+  },
+
+  _onVoiceCmd(cmd) {
+    if (cmd === 'pair' || cmd === 'retry') {
+      if (this.data.selectPhase !== 'none') return;
+      if (this.data.connState === 'searching') return;
+      this._activatePrimary();
+      return;
+    }
+    if (cmd === 'begin' || cmd === 'start') {
+      // "Begin" / "Begin breathing" / "start" → same as BEGIN / confirm
+      if (this.data.selectPhase === 'protocol') {
+        this._confirmProtocol();
+      } else if (this.data.selectPhase === 'rounds') {
+        this._confirmRounds();
+      } else if (this.data.connState === 'connected') {
+        this._activatePrimary();
+      }
+      return;
+    }
+    if (cmd && cmd.indexOf('protocol:') === 0) {
+      if (this.data.selectPhase !== 'protocol') return;
+      const id = cmd.slice('protocol:'.length);
+      const idx = BOX_PROTOCOLS.findIndex(function (p) { return p.id === id; });
+      if (idx >= 0) this._selectProtocolRow(idx);
+      return;
+    }
+    if (cmd === 'demo') {
+      if (!this.data.devOverlay) return;
+      this.useDemo();
+      return;
+    }
+    if (cmd === 'cycle') {
+      if (!this.data.devOverlay) return;
+      this.cycleScenario();
+    }
   },
 
   _drawSensorIllustration() {
@@ -307,6 +363,7 @@ export default {
   },
 
   _confirmRounds() {
+    this._kickSpeech();
     this.beginBreathing();
   },
 
@@ -330,6 +387,7 @@ export default {
   // --- Pair / begin ---
 
   _activatePrimary() {
+    this._kickSpeech();
     const state = this.data.connState;
     if (state === 'connected') {
       // Already connected — if in protocol phase, Enter confirms protocol
@@ -401,6 +459,7 @@ export default {
     if (proto) {
       url += '&protocol=' + proto.id + '&rounds=' + String(rounds);
     }
+    this._speech?.stop?.();
     wx.navigateTo({ url: url });
   },
 
@@ -447,12 +506,13 @@ export default {
   // --- Lifecycle / input ---
 
   onVoiceWakeup(event) {
+    // Wake only arms ASR — button actions come from spoken phrases via speech-adapter.
     try {
       event && event.preventDefault && event.preventDefault();
     } catch (e) {
       /* ignore */
     }
-    this._activatePrimary();
+    this._kickSpeech();
   },
 
   _isPhantom() {
@@ -467,6 +527,7 @@ export default {
   },
 
   onKeyUp(event) {
+    this._kickSpeech();
     const code = String(
       (event && event.code) || (event && event.key) ||
       (event && event.detail && event.detail.code) || ''
@@ -623,6 +684,13 @@ export default {
   <!-- Band: flex gap (negative space) -->
   <view class="flex-gap"></view>
 
+  <!-- Band: BEGIN mid-screen (rounds phase) -->
+  <view class="cta-row" ink:if="{{selectPhase === 'rounds'}}">
+    <view class="cta" bindtap="_confirmRounds">
+      <text class="cta-text">BEGIN</text>
+    </view>
+  </view>
+
   <!-- Band: CTA button (pair/idle/error states only) -->
   <view class="cta-row" ink:if="{{selectPhase === 'none'}}">
     <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}}" bindtap="_activatePrimary">
@@ -751,14 +819,15 @@ export default {
   gap: 8px;
 }
 .proto-row {
-  height: 36px;
+  min-height: 36px;
   display: flex;
   flex-direction: row;
   align-items: center;
   border: 2px solid transparent;
   border-radius: 4px;
-  padding: 0 12px;
+  padding: 2px 12px;
   background-color: rgba(0,0,0,0);
+  box-sizing: border-box;
 }
 /* Selected treatment applied via inner marker + label brightness
    (border stays transparent on all rows to avoid geometry shift) */
@@ -842,7 +911,7 @@ export default {
   min-height: 0;
 }
 
-/* Band: CTA button — 44px (pair states only) */
+/* Band: CTA button — 44px (pair / rounds) */
 .cta-row {
   height: 44px;
   display: flex;

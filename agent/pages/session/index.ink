@@ -38,6 +38,7 @@ export default {
     sessionPhase: 'CONNECTING',
     phaseLabel: 'Connecting…',
     countdownText: '',
+    showSkip: false,
     showCanvas: true,
     showError: false,
     errorText: '',
@@ -121,6 +122,7 @@ export default {
       isDemo: mode === 'mock',
       showDemo: mode === 'mock'
     });
+    // note: ASR may need a later gesture kick (AIUI start() user-activation)
     this._orch.start().catch((err) => {
       self._lastError = String(err?.message || err);
       self._setSessionError(
@@ -138,9 +140,14 @@ export default {
   },
 
   onShow() {
+    this._kickSpeech();
     if (!this._rafId && this.data.sessionPhase === 'PACED') {
       this._startRaf();
     }
+  },
+
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
   },
 
   onHide() {
@@ -455,6 +462,7 @@ export default {
       sessionPhase: phase,
       phaseLabel: phaseLabel,
       countdownText: countdown,
+      showSkip: phase === 'BASELINE',
       showCanvas: showCanvas,
       showError: false,
       ringLabel: ringLabel,
@@ -517,6 +525,7 @@ export default {
   // --- Two-stage stop ---
 
   _handleEnter() {
+    this._kickSpeech();
     if (this.data.sessionPhase === 'ERROR') {
       this.retry();
       return;
@@ -587,9 +596,26 @@ export default {
   // --- Voice commands ---
 
   _onVoiceCmd(cmd) {
-    if (cmd === 'stop') this.endSession();
-    else if (cmd === 'slower') this.slower();
+    if (cmd === 'skip') {
+      this.skipBaseline();
+    } else if (cmd === 'stop') {
+      // Voice bypasses two-stage temple/click confirm — stop immediately.
+      if (this.data.sessionPhase === 'ERROR') return;
+      if (this.data.sessionPhase === 'COOLDOWN' || this.data.sessionPhase === 'SUMMARY') {
+        return;
+      }
+      this._clearStopConfirm();
+      this.endSession();
+    } else if (cmd === 'retry') {
+      if (this.data.sessionPhase === 'ERROR') this.retry();
+    } else if (cmd === 'slower') this.slower();
     else if (cmd === 'faster') this.faster();
+  },
+
+  skipBaseline() {
+    this._kickSpeech();
+    if (this.data.sessionPhase !== 'BASELINE') return;
+    this._orch?.skipBaseline?.();
   },
 
   slower() {
@@ -617,15 +643,17 @@ export default {
   // --- Lifecycle / input ---
 
   onVoiceWakeup(event) {
+    // Wake only arms ASR — button actions come from spoken phrases via speech-adapter.
     try {
       event && event.preventDefault && event.preventDefault();
     } catch (e) {
       /* ignore */
     }
-    this._handleEnter();
+    this._kickSpeech();
   },
 
   onKeyUp(event) {
+    this._kickSpeech();
     const code = extractKeyCode(event);
 
     // Dev overlay open: intercept keys, Backspace closes
@@ -711,10 +739,17 @@ export default {
 </script>
 
 <page class="page-root">
-  <!-- Band 1: phase + countdown — 28px -->
+  <!-- Band 1: phase + countdown (+ SKIP under timer during baseline) -->
   <view class="phase-band">
     <text class="phase-label">{{phaseLabel}}</text>
-    <text class="countdown">{{countdownText}}</text>
+    <view class="countdown-col">
+      <text class="countdown">{{countdownText}}</text>
+      <view ink:if="{{showSkip}}" class="skip-wrap">
+        <view class="skip-btn" bindtap="skipBaseline">
+          <text class="skip-text">SKIP</text>
+        </view>
+      </view>
+    </view>
   </view>
 
   <!-- Band 2: breathing ring canvas / error — 120px -->
@@ -790,13 +825,13 @@ export default {
   align-items: center;
 }
 
-/* Band 1: phase + countdown — 28px */
+/* Band 1: phase + countdown (+ SKIP under timer in baseline) */
 .phase-band {
-  height: 28px;
+  min-height: 28px;
   width: 100%;
   display: flex;
   flex-direction: row;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
 }
 .phase-label {
@@ -804,10 +839,37 @@ export default {
   font-weight: 500;
   color: rgba(64,255,94,0.72);
 }
+.countdown-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
 .countdown {
   font-size: 10px;
   font-weight: 400;
   color: rgba(64,255,94,0.48);
+}
+.skip-wrap {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.skip-btn {
+  padding: 0 8px;
+  height: 18px;
+  border: 2px solid #40ff5e;
+  border-radius: 4px;
+  background-color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+.skip-text {
+  font-size: 9px;
+  font-weight: 500;
+  color: #40ff5e;
 }
 
 /* Band 2: breathing ring / error — 120px */

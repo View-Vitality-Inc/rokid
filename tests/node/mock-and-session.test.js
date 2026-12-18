@@ -101,6 +101,28 @@ describe('SessionOrchestrator', () => {
     assert.ok(orch.summary.endRateBpm >= 4.5);
   });
 
+  it('skipBaseline ends baseline immediately', async () => {
+    const clock = createClock(0);
+    const src = new MockHeartRateSource({
+      scenario: 'responder',
+      manual: true,
+      now: () => clock.now(),
+    });
+    const orch = new SessionOrchestrator({
+      source: src,
+      now: () => clock.now(),
+      baselineMs: 60_000,
+      pacedMs: 20_000,
+    });
+    await orch.start();
+    assert.equal(orch.phase, SessionPhase.BASELINE);
+    clock.advance(1000);
+    orch.advance(1000);
+    assert.equal(orch.skipBaseline(), true);
+    assert.equal(orch.phase, SessionPhase.PACED);
+    assert.equal(orch.skipBaseline(), false);
+  });
+
   it('abort ends without SUMMARY (display-off / Back path)', async () => {
     const clock = createClock(0);
     const src = new MockHeartRateSource({
