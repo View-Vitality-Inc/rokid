@@ -33,6 +33,11 @@ function fmtDuration(ms) {
   return String(m) + ':' + String(r).padStart(2, '0');
 }
 
+/**
+ * Format guided pacer rate for the HUD.
+ * endRateBpm is the coach's guidance cadence (e.g. 3.75 for 4-4-4-4 box =
+ * 60 / 16s cycle), not a measured user breath rate — there is no breath sensor.
+ */
 function fmtPace(bpm) {
   if (bpm == null || !Number.isFinite(bpm)) return '—';
   return bpm.toFixed(2) + ' breaths/min';
@@ -57,11 +62,15 @@ export default {
     paceText: '—',
     disclaimer: DISCLAIMER,
     selectedIdx: 0,
-    ttsStatus: ''
+    /** True only while TTS audio is in flight — drives the “Speaking summary…” label. */
+    ttsSpeaking: false,
+    ttsLabel: 'Speaking summary\u2026'
   },
 
   onLoad() {
     this._armedAt = Date.now();
+    this._ttsPending = false;
+    this._tts = null;
     var self = this;
     this._speech = createSpeechAdapter({
       onCommand: function (cmd) {
@@ -73,7 +82,7 @@ export default {
         }
       }
     });
-    this._speech.start();
+    // Defer ASR until after TTS so the mic does not fight the spoken summary.
 
     var app = getApp();
     var summary = (app && app.globalData && app.globalData.lastSummary) || {
@@ -84,6 +93,8 @@ export default {
       endRateBpm: null,
       pacedMs: null,
       durationMs: null,
+      protocolId: null,
+      rounds: null,
       reason: 'unknown',
       aborted: false
     };
@@ -112,32 +123,65 @@ export default {
     }
 
     if (summary.aborted || summary.reason === 'display_off' || summary.reason === 'page_unload') {
-      this.setData({ ttsStatus: '' });
+      this.setData({ ttsSpeaking: false });
+      this._kickSpeech();
       return;
     }
-    var tts = createTtsAdapter();
-    var speech = buildSummarySpeech(summary);
-    if (tts.available()) {
-      this.setData({ ttsStatus: 'Speaking summary\u2026' });
-      var self = this;
-      tts.speak(speech).then(function () {
-        self.setData({ ttsStatus: '' });
-      });
-    } else {
-      this.setData({ ttsStatus: 'TTS unavailable \u2014 text only' });
+
+    this._speakSessionSummary(summary);
+  },
+
+  /**
+   * Speak the wellness recap, then arm ASR for Again / Home.
+   * Label uses boolean `ttsSpeaking` (not a sticky string) and is cleared in
+   * finally so AIUI stacks that skip utterance onend still hide the label.
+   */
+  _speakSessionSummary(summary) {
+    var self = this;
+    var finish = function () {
+      self._ttsPending = false;
+      self.setData({ ttsSpeaking: false });
+      self._tts = null;
+      self._kickSpeech();
+    };
+    try {
+      var tts = createTtsAdapter();
+      this._tts = tts;
+      var speech = buildSummarySpeech(summary);
+      if (tts.available()) {
+        this._ttsPending = true;
+        this.setData({ ttsSpeaking: true });
+        // finally: clear as soon as speak() settles (onend, poll, or timeout).
+        Promise.resolve(tts.speak(speech)).then(finish, finish);
+      } else {
+        this.setData({ ttsSpeaking: false });
+        this._kickSpeech();
+      }
+    } catch (e) {
+      this.setData({ ttsSpeaking: false });
+      this._kickSpeech();
     }
   },
 
   onShow() {
     this._armedAt = Date.now();
-    this._kickSpeech();
+    // Avoid kicking ASR while the session summary is still speaking.
+    if (!this._ttsPending) {
+      this._kickSpeech();
+    }
   },
 
   onHide() {
+    this._tts?.cancel?.();
+    this._ttsPending = false;
+    this.setData({ ttsSpeaking: false });
     this._speech?.stop?.();
   },
 
   onUnload() {
+    this._tts?.cancel?.();
+    this._ttsPending = false;
+    this.setData({ ttsSpeaking: false });
     this._speech?.stop?.();
   },
 
@@ -335,8 +379,13 @@ export default {
     </view>
   </view>
 
-  <!-- Band 7: flex gap — 28px -->
+  <!-- Band 7: flex gap -->
   <view class="flex-gap"></view>
+
+  <!-- TTS status — centered just above the two buttons; only while speaking -->
+  <view class="tts-slot">
+    <text ink:if="{{ttsSpeaking}}" class="tts-text">{{ttsLabel}}</text>
+  </view>
 
   <!-- Band 8: two buttons — 44px -->
   <view class="btn-row">
@@ -351,11 +400,6 @@ export default {
   <!-- Band 9: disclaimer — 20px -->
   <view class="disclaimer-wrap">
     <text class="disclaimer">{{disclaimer}}</text>
-  </view>
-
-  <!-- TTS status (event feedback, not a reserved slot) -->
-  <view ink:if="{{ttsStatus}}" class="tts-overlay">
-    <text class="tts-text">{{ttsStatus}}</text>
   </view>
 </page>
 
@@ -502,10 +546,25 @@ export default {
   color: rgba(64, 255, 94, 0.72);
 }
 
-/* Band 7: flex gap — 28px */
+/* Band 7: flex gap */
 .flex-gap {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* TTS status — fixed slot just above buttons so layout does not jump */
+.tts-slot {
+  height: 14px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tts-text {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64, 255, 94, 0.48);
+  text-align: center;
 }
 
 /* Band 8: buttons — 44px */
@@ -554,20 +613,5 @@ export default {
   line-height: 1.35;
   color: rgba(64, 255, 94, 0.48);
   text-align: center;
-}
-
-/* TTS status overlay — event feedback, appears and disappears */
-.tts-overlay {
-  position: absolute;
-  bottom: 24px;
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-}
-.tts-text {
-  font-size: 10px;
-  font-weight: 400;
-  color: rgba(64, 255, 94, 0.48);
 }
 </style>

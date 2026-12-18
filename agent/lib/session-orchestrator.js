@@ -122,7 +122,9 @@ export class SessionOrchestrator {
       hrAfter: this.lastSample?.hrBpm ?? null,
       rmssdBefore: this.baselineRmssd,
       rmssdAfter: null,
-      endRateBpm: this.pacer.rateBpm,
+      endRateBpm: this._endRateBpm(),
+      protocolId: this.protocol?.id ?? null,
+      rounds: this.protocol?.rounds ?? null,
       adaptLog: this.pacer.log.slice(),
       pacedMs: this.pacedMs,
     };
@@ -341,6 +343,22 @@ export class SessionOrchestrator {
     this._userIntent = null;
   }
 
+  /**
+   * Guided pacer cadence in breaths/min (coach target), not measured user
+   * breath rate — there is no breath sensor. Box 4-4-4-4 → 60/16 = 3.75.
+   * Prefer instance rateBpm; fall back to snapshot for pacers that only
+   * expose rate in snapshot() (historical BoxPacer bug).
+   * @returns {number|null}
+   */
+  _endRateBpm() {
+    const direct = this.pacer?.rateBpm;
+    if (direct != null && Number.isFinite(direct)) return direct;
+    const snap =
+      typeof this.pacer?.snapshot === 'function' ? this.pacer.snapshot() : null;
+    const fromSnap = snap?.rateBpm;
+    return fromSnap != null && Number.isFinite(fromSnap) ? fromSnap : null;
+  }
+
   _finish(reason) {
     if (this._ended) return;
     this._ended = true;
@@ -353,7 +371,9 @@ export class SessionOrchestrator {
       hrAfter: this.lastSample?.hrBpm ?? null,
       rmssdBefore: this.baselineRmssd,
       rmssdAfter: rmssd,
-      endRateBpm: this.pacer.rateBpm,
+      endRateBpm: this._endRateBpm(),
+      protocolId: this.protocol?.id ?? null,
+      rounds: this.protocol?.rounds ?? null,
       adaptLog: this.pacer.log.slice(),
       pacedMs: this.pacedMs,
     };

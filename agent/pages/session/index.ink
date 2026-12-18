@@ -83,6 +83,7 @@ export default {
         const safeRounds = Number.isFinite(rounds) && rounds > 0 ? rounds : 3;
         protocolId = proto.id;
         protocolOpts = {
+          id: proto.id,
           inhaleS: proto.inhaleS,
           holdInS: proto.holdInS,
           exhaleS: proto.exhaleS,
@@ -363,7 +364,17 @@ export default {
     if (snap.phase === 'SUMMARY' && !this._navigating) {
       this._navigating = true;
       const app = getApp();
-      if (app?.globalData) app.globalData.lastSummary = snap.summary;
+      if (app?.globalData) {
+        const summary = snap.summary ? { ...snap.summary } : {};
+        // Ensure protocol id reaches TTS even if older orch builds omit it.
+        if (!summary.protocolId && this._protocolId) {
+          summary.protocolId = this._protocolId;
+        }
+        if (summary.rounds == null && this._protocolOpts?.rounds != null) {
+          summary.rounds = this._protocolOpts.rounds;
+        }
+        app.globalData.lastSummary = summary;
+      }
       this._tearDown();
       wx.redirectTo({ url: '/pages/summary/index' });
       return;
