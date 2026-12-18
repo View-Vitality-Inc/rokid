@@ -10,6 +10,8 @@ export const GRAPH_COLORS = Object.freeze({
   grid: 'rgba(64, 255, 94, 0.12)',
   axis: 'rgba(64, 255, 94, 0.22)',
   label: 'rgba(64, 255, 94, 0.45)',
+  placeholder: 'rgba(64, 255, 94, 0.35)',
+  flat: 'rgba(64, 255, 94, 0.28)',
   bg: 'rgba(0, 0, 0, 0)',
 });
 
@@ -24,6 +26,8 @@ export const GRAPH_COLORS = Object.freeze({
  *   yMin: number,
  *   yMax: number,
  *   label?: string,
+ *   placeholder?: string|null,
+ *   flat?: boolean,
  *   gridRows?: number,
  *   gridCols?: number,
  *   colors?: typeof GRAPH_COLORS,
@@ -82,6 +86,29 @@ export function drawScrollingSeries(ctx, opts) {
   }
 
   const pts = opts.points || [];
+  const flat = Boolean(opts.flat) || (opts.placeholder && pts.length < 1);
+
+  // Establishing / empty: muted flat mid-line (no series jump when data starts).
+  if (flat && pts.length < 1) {
+    const midY = padT + ih / 2;
+    ctx.strokeStyle = colors.flat;
+    ctx.lineWidth = 1;
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(padL, midY);
+    ctx.lineTo(w - padR, midY);
+    ctx.stroke();
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+    if (opts.placeholder) {
+      ctx.fillStyle = colors.placeholder;
+      ctx.font = '9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(String(opts.placeholder), padL + iw / 2, midY - 3);
+    }
+    return;
+  }
+
   if (pts.length < 1) return;
 
   const layout = {

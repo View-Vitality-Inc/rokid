@@ -223,7 +223,9 @@ export default {
         points: frame.hrv.points,
         yMin: frame.hrv.y.min,
         yMax: frame.hrv.y.max,
-        label: 'HRV'
+        label: 'HRV',
+        flat: frame.hrvEstablishing,
+        placeholder: frame.hrvEstablishing ? 'establishing…' : null
       });
       flushCanvas(hrvCtx);
     }
@@ -416,8 +418,15 @@ export default {
       this._source?.getLastSample?.()?.t != null
         ? this._source.getLastSample().t
         : Date.now();
+    // Flat HRV until first valid RMSSD (enough cleaned RR pairs).
+    const hrvEstablishing = snap.rmssd == null || !Number.isFinite(snap.rmssd);
     this._graphs?.ingest(
-      { t: sampleT, hrBpm: snap.hrBpm, rmssd: snap.rmssd },
+      {
+        t: sampleT,
+        hrBpm: snap.hrBpm,
+        rmssd: snap.rmssd,
+        hrvEstablishing
+      },
       sampleT
     );
 

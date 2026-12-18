@@ -45,18 +45,36 @@ describe('EasedYRange', () => {
     assert.ok(y.max < before.max + (100 - before.max));
     assert.ok(y.max > before.max);
   });
+
+  it('prime keeps axis ready so first points ease', () => {
+    const y = new EasedYRange({ minSpan: 8, padFrac: 0, ease: 0.5 });
+    y.prime(20, 40);
+    const before = { min: y.min, max: y.max };
+    y.update([{ t: 0, v: 80 }]);
+    assert.ok(y.max < 80);
+    assert.ok(y.max > before.max);
+  });
 });
 
 describe('SessionGraphModel', () => {
-  it('maps hrBpm → bpm and rmssd → hrv series', () => {
+  it('maps hrBpm → bpm and rmssd → hrv series when ready', () => {
     const m = new SessionGraphModel({ visibleMs: 60_000 });
-    m.ingest({ t: 1000, hrBpm: 72, rmssd: 28 });
-    m.ingest({ t: 1000, hrBpm: 72, rmssd: 28 }); // duplicate t ignored
-    m.ingest({ t: 2000, hrBpm: 74, rmssd: null }); // null hrv skipped
+    m.ingest({ t: 1000, hrBpm: 72, rmssd: 28, hrvEstablishing: false });
+    m.ingest({ t: 1000, hrBpm: 72, rmssd: 28, hrvEstablishing: false });
+    m.ingest({ t: 2000, hrBpm: 74, rmssd: null, hrvEstablishing: true });
     const frame = m.frame(2000);
     assert.equal(frame.bpm.points.length, 2);
-    assert.equal(frame.hrv.points.length, 1);
-    assert.equal(frame.hrv.points[0].v, 28);
+    assert.equal(frame.hrvEstablishing, true);
+    assert.equal(frame.hrv.points.length, 0);
+  });
+
+  it('keeps HRV flat while establishing even if rmssd present', () => {
+    const m = new SessionGraphModel();
+    m.ingest({ t: 500, hrBpm: 70, rmssd: 25, hrvEstablishing: true });
+    assert.equal(m.frame(500).hrv.points.length, 0);
+    m.ingest({ t: 1000, hrBpm: 71, rmssd: 26, hrvEstablishing: false });
+    assert.equal(m.frame(1000).hrv.points.length, 1);
+    assert.equal(m.frame(1000).hrv.points[0].v, 26);
   });
 });
 
@@ -82,26 +100,30 @@ describe('pointToPixel', () => {
   });
 });
 
+function mockCtx(ops) {
+  return {
+    clearRect: (...a) => ops.push(['clearRect', ...a]),
+    beginPath: () => ops.push(['beginPath']),
+    moveTo: (...a) => ops.push(['moveTo', ...a]),
+    lineTo: (...a) => ops.push(['lineTo', ...a]),
+    stroke: () => ops.push(['stroke']),
+    fillText: (...a) => ops.push(['fillText', a[0]]),
+    setLineDash: (d) => ops.push(['setLineDash', d]),
+    strokeStyle: '',
+    fillStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    lineJoin: '',
+    lineCap: '',
+  };
+}
+
 describe('drawScrollingSeries', () => {
   it('issues path commands without throwing', () => {
     const ops = [];
-    const ctx = {
-      clearRect: (...a) => ops.push(['clearRect', ...a]),
-      beginPath: () => ops.push(['beginPath']),
-      moveTo: (...a) => ops.push(['moveTo', ...a]),
-      lineTo: (...a) => ops.push(['lineTo', ...a]),
-      stroke: () => ops.push(['stroke']),
-      fillText: (...a) => ops.push(['fillText', a[0]]),
-      strokeStyle: '',
-      fillStyle: '',
-      lineWidth: 1,
-      font: '',
-      textAlign: '',
-      textBaseline: '',
-      lineJoin: '',
-      lineCap: '',
-    };
-    drawScrollingSeries(ctx, {
+    drawScrollingSeries(mockCtx(ops), {
       width: 200,
       height: 60,
       now: 3000,
@@ -118,5 +140,23 @@ describe('drawScrollingSeries', () => {
     assert.ok(ops.some((o) => o[0] === 'clearRect'));
     assert.ok(ops.some((o) => o[0] === 'lineTo'));
     assert.ok(ops.some((o) => o[0] === 'fillText' && o[1] === 'BPM'));
+  });
+
+  it('draws flat placeholder while establishing', () => {
+    const ops = [];
+    drawScrollingSeries(mockCtx(ops), {
+      width: 200,
+      height: 60,
+      now: 1000,
+      visibleMs: 3000,
+      yMin: 20,
+      yMax: 40,
+      label: 'HRV',
+      flat: true,
+      placeholder: 'establishing…',
+      points: [],
+    });
+    assert.ok(ops.some((o) => o[0] === 'fillText' && o[1] === 'establishing…'));
+    assert.ok(ops.some((o) => o[0] === 'setLineDash'));
   });
 });

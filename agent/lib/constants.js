@@ -27,7 +27,12 @@ export const ADAPT_TICK_MS = 15_000;
 /** After this many adapt ticks without RMSSD rising → slow by 0.5 bpm */
 export const NON_RISING_TICKS_BEFORE_SLOW = 3;
 
-export const RR_WINDOW_MS = 45_000;
+/**
+ * Rolling RR window for live RMSSD (HRV graph + pacer).
+ * 30s ≈ 3 cycles at 6 breaths/min — responsive for coaching; see
+ * internal/rmssd-window-45-vs-30.md. Ultra-short wellness proxy only.
+ */
+export const RR_WINDOW_MS = 30_000;
 export const RMSSD_MIN_PAIRS = 10;
 export const RR_MIN_MS = 300;
 export const RR_MAX_MS = 2000;

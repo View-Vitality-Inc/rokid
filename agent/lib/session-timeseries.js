@@ -142,6 +142,19 @@ export class EasedYRange {
       this.max = initialMax;
     }
   }
+
+  /**
+   * Mark range ready at a known band so the first real points ease in
+   * (no snap jump when HRV leaves the establishing / flat state).
+   * @param {number} min
+   * @param {number} max
+   */
+  prime(min, max) {
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return;
+    this.min = min;
+    this.max = max;
+    this._ready = true;
+  }
 }
 
 /**
@@ -169,17 +182,38 @@ export class SessionGraphModel {
       initialMin: 20,
       initialMax: 40,
     });
+    /** True until first valid RMSSD — keep HRV series flat. */
+    this.hrvEstablishing = true;
     /** Debounce: last accepted sample timestamps to avoid double-push from ui tick + onSample. */
     this._lastBpmT = null;
     this._lastHrvT = null;
+    // Prime HRV Y so first plotted RMSSD eases in (no axis snap).
+    this.hrvY.prime(20, 40);
+  }
+
+  /**
+   * While establishing, HRV stays flat (no points). Cleared when first valid RMSSD arrives.
+   * @param {boolean} establishing
+   */
+  setHrvEstablishing(establishing) {
+    const next = Boolean(establishing);
+    if (next && !this.hrvEstablishing) {
+      this.hrv.clear();
+      this._lastHrvT = null;
+      this.hrvY.prime(20, 40);
+    }
+    this.hrvEstablishing = next;
   }
 
   /**
    * Ingest orchestrator snapshot fields.
-   * @param {{ t?: number, hrBpm?: number|null, rmssd?: number|null }} snap
+   * @param {{ t?: number, hrBpm?: number|null, rmssd?: number|null, hrvEstablishing?: boolean }} snap
    * @param {number} [now]
    */
   ingest(snap, now = Date.now()) {
+    if (typeof snap?.hrvEstablishing === 'boolean') {
+      this.setHrvEstablishing(snap.hrvEstablishing);
+    }
     const t = Number.isFinite(snap?.t) ? snap.t : now;
     if (snap?.hrBpm != null && Number.isFinite(snap.hrBpm)) {
       if (this._lastBpmT == null || t > this._lastBpmT) {
@@ -187,8 +221,12 @@ export class SessionGraphModel {
         this._lastBpmT = t;
       }
     }
-    // HRV UI series = RMSSD under the hood
-    if (snap?.rmssd != null && Number.isFinite(snap.rmssd)) {
+    // HRV UI series = RMSSD under the hood — skipped while establishing baseline.
+    if (
+      !this.hrvEstablishing &&
+      snap?.rmssd != null &&
+      Number.isFinite(snap.rmssd)
+    ) {
       if (this._lastHrvT == null || t > this._lastHrvT) {
         this.hrv.push(t, snap.rmssd);
         this._lastHrvT = t;
@@ -201,10 +239,13 @@ export class SessionGraphModel {
    */
   frame(now = Date.now()) {
     const bpmPts = this.bpm.window(now, this.visibleMs);
-    const hrvPts = this.hrv.window(now, this.visibleMs);
+    const hrvPts = this.hrvEstablishing
+      ? []
+      : this.hrv.window(now, this.visibleMs);
     return {
       now,
       visibleMs: this.visibleMs,
+      hrvEstablishing: this.hrvEstablishing,
       bpm: { points: bpmPts, y: this.bpmY.update(bpmPts) },
       hrv: { points: hrvPts, y: this.hrvY.update(hrvPts) },
     };
@@ -215,6 +256,8 @@ export class SessionGraphModel {
     this.hrv.clear();
     this.bpmY.reset(60, 80);
     this.hrvY.reset(20, 40);
+    this.hrvY.prime(20, 40);
+    this.hrvEstablishing = true;
     this._lastBpmT = null;
     this._lastHrvT = null;
   }
