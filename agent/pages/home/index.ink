@@ -7,6 +7,7 @@
 
 <script setup>
 import { DISCLAIMER, AGENT_DISPLAY_NAME } from '../../lib/constants.js';
+import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 
 export default {
   data: {
@@ -21,6 +22,16 @@ export default {
     if (app && app.globalData) {
       app.globalData.sourceMode = 'mock';
     }
+    const self = this;
+    this._speech = createSpeechAdapter({
+      onCommand: (cmd) => {
+        if (cmd === 'start') self.startSession();
+      }
+    });
+    this._speech.start();
+  },
+  onUnload() {
+    this._speech?.stop?.();
   },
   onReady() {
     this._drawFlowerOfLife();

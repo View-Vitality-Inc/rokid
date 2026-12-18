@@ -54,6 +54,7 @@ describe('BleHeartRateSource + adapter', () => {
 describe('matchVoiceCommand', () => {
   it('maps phrases', () => {
     assert.equal(matchVoiceCommand('please start a reset'), 'start');
+    assert.equal(matchVoiceCommand('Start session'), 'start');
     assert.equal(matchVoiceCommand('STOP now'), 'stop');
     assert.equal(matchVoiceCommand('too fast'), 'slower');
     assert.equal(matchVoiceCommand('go faster'), 'faster');

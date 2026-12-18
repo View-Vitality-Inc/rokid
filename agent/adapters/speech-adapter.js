@@ -3,7 +3,7 @@
  * Wires as far as Simulator allows; always keep tap fallbacks in pages.
  *
  * Phrases (case-insensitive substrings):
- *   start a reset | start | begin → start
+ *   start session | start a reset | start | begin → start
  *   stop | end | finish → stop
  *   slower | too fast → slower
  *   faster | too slow → faster
@@ -12,7 +12,7 @@
 export function matchVoiceCommand(transcript) {
   const t = String(transcript || '').toLowerCase().trim();
   if (!t) return null;
-  if (/start\s+a\s+reset|start|begin/.test(t)) return 'start';
+  if (/start\s+session|start\s+a\s+reset|\bstart\b|\bbegin\b/.test(t)) return 'start';
   if (/\bstop\b|\bend\b|finish/.test(t)) return 'stop';
   if (/slower|too\s+fast/.test(t)) return 'slower';
   if (/faster|too\s+slow/.test(t)) return 'faster';
