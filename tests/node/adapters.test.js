@@ -62,6 +62,8 @@ describe('matchVoiceCommand', () => {
     assert.equal(matchVoiceCommand('begin'), 'begin');
     assert.equal(matchVoiceCommand('Begin breathing'), 'begin');
     assert.equal(matchVoiceCommand('Begin'), 'begin');
+    assert.equal(matchVoiceCommand('next'), 'next');
+    assert.equal(matchVoiceCommand('Next please'), 'next');
     assert.equal(matchVoiceCommand('Pair sensor'), 'pair');
     assert.equal(matchVoiceCommand('retry'), 'retry');
     assert.equal(matchVoiceCommand('Breathe again'), 'again');

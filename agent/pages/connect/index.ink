@@ -433,6 +433,13 @@ export default {
       }
       return;
     }
+    if (cmd === 'next') {
+      // Voice "next" → same as tap NEXT on protocol select
+      if (this.data.selectPhase === 'protocol') {
+        this._confirmProtocol();
+      }
+      return;
+    }
     if (cmd && cmd.indexOf('protocol:') === 0) {
       if (this.data.selectPhase !== 'protocol') return;
       const id = cmd.slice('protocol:'.length);
@@ -1102,6 +1109,13 @@ export default {
   <!-- Band: flex gap (negative space) -->
   <view class="flex-gap"></view>
 
+  <!-- Band: NEXT mid-screen (protocol phase) — tap / voice "next" / temple Enter -->
+  <view class="cta-row" ink:if="{{selectPhase === 'protocol'}}">
+    <view class="cta" bindtap="_confirmProtocol">
+      <text class="cta-text">NEXT</text>
+    </view>
+  </view>
+
   <!-- Band: BEGIN mid-screen (rounds phase) -->
   <view class="cta-row" ink:if="{{selectPhase === 'rounds'}}">
     <view class="cta" bindtap="_confirmRounds">
@@ -1292,7 +1306,8 @@ export default {
 
 /* ===== Protocol selection ===== */
 /* Replaces bands 3-8: 132px list + flex gap + 24px hint + 24px status = 180+flex
-   Heading 30 + subheading 22 = 52; remaining = 328-52 = 276; list 132 + hint 24 + status 24 = 180; flex = 96 */
+   Heading 30 + subheading 22 = 52; remaining = 328-52 = 276;
+   list 132 + NEXT CTA 44 + hint 24 + status 24 = 224; flex ≈ 52 */
 .protocol-band {
   width: 100%;
   display: flex;
@@ -1399,7 +1414,7 @@ export default {
   min-height: 0;
 }
 
-/* Band: CTA button — 44px (pair / rounds) */
+/* Band: CTA button — 44px (pair / protocol NEXT / rounds BEGIN) */
 .cta-row {
   height: 44px;
   display: flex;

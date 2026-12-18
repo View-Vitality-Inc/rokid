@@ -10,6 +10,7 @@
  * Phrases (case-insensitive; more specific first):
  *   start session | start a reset | start → start
  *   begin breathing | begin → begin
+ *   next → next (protocol select → rounds)
  *   pair sensor | pair → pair
  *   retry → retry
  *   breathe again → again
@@ -28,6 +29,7 @@ export function matchVoiceCommand(transcript) {
   if (!t) return null;
   if (/start\s+session|start\s+a\s+reset/.test(t)) return 'start';
   if (/begin\s+breathing|\bbegin\b/.test(t)) return 'begin';
+  if (/\bnext\b/.test(t)) return 'next';
   if (/breathe\s+again/.test(t)) return 'again';
   if (/pair\s+sensor|\bpair\b/.test(t)) return 'pair';
   if (/\bretry\b/.test(t)) return 'retry';
