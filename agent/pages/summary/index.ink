@@ -10,7 +10,22 @@ import { createTtsAdapter, buildSummarySpeech } from '../../adapters/tts-adapter
 import { createStorageAdapter } from '../../adapters/storage-adapter.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { HistoryStore } from '../../lib/history-store.js';
+import {
+  DUAL_GRAPH_GAP,
+  drawDualSessionGraphs,
+  flushCanvas,
+  getCanvasContext
+} from '../../lib/session-graph-draw.js';
+import {
+  MIN_Y_SPAN_BPM,
+  MIN_Y_SPAN_HRV,
+  staticYRange
+} from '../../lib/session-timeseries.js';
 import { DISCLAIMER } from '../../lib/constants.js';
+
+var SUMMARY_GRAPH_W = 408;
+var SUMMARY_GRAPH_H = 42 + DUAL_GRAPH_GAP + 42;
+var SUMMARY_GRAPH_ID = 'summaryGraphs';
 
 function fmtMetric(v) {
   return v == null || !Number.isFinite(v) ? '—' : String(Math.round(v));
@@ -190,50 +205,48 @@ export default {
   },
 
   onReady() {
-    this._drawFlowerOfLife();
+    this._paintSummaryGraphs();
   },
 
-  _drawFlowerOfLife() {
-    var ctx = wx.createCanvasContext('summaryCanvas');
+  /** Full-session BPM + HRV from t0 → last sample (same stacked layout as session). */
+  _paintSummaryGraphs() {
+    var app = getApp();
+    var series =
+      (app && app.globalData && app.globalData.lastSessionSeries) || {
+        bpm: [],
+        hrv: [],
+        t0: null,
+        t1: null
+      };
+    var ctx = getCanvasContext(SUMMARY_GRAPH_ID, this);
     if (!ctx) return;
-    var w = 96;
-    var h = 96;
-    var cx = w / 2;
-    var cy = h / 2;
-    var r = 14;
 
-    ctx.clearRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(64,255,94,0.48)';
-    ctx.lineWidth = 1;
-
-    // Center circle
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 6 first-ring circles at distance r, 60° intervals
-    for (var i = 0; i < 6; i++) {
-      var a = (i * Math.PI) / 3;
-      ctx.beginPath();
-      ctx.arc(cx + r * Math.cos(a), cy + r * Math.sin(a), r, 0, Math.PI * 2);
-      ctx.stroke();
+    var t0 = series.t0;
+    var t1 = series.t1;
+    if (t0 == null || t1 == null || t1 <= t0) {
+      t0 = 0;
+      t1 = 1000;
     }
+    var visibleMs = Math.max(1000, t1 - t0);
+    var bpmY = staticYRange(series.bpm || [], MIN_Y_SPAN_BPM);
+    var hrvY = staticYRange(series.hrv || [], MIN_Y_SPAN_HRV);
+    var hrvEmpty = !(series.hrv && series.hrv.length);
 
-    // 6 second-ring circles at distance r*sqrt(3), offset 30°
-    var d2 = r * Math.sqrt(3);
-    for (var j = 0; j < 6; j++) {
-      var a2 = (j * Math.PI) / 3 + Math.PI / 6;
-      ctx.beginPath();
-      ctx.arc(cx + d2 * Math.cos(a2), cy + d2 * Math.sin(a2), r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // 6 outer circles at distance 2r, 60° intervals
-    for (var k = 0; k < 6; k++) {
-      var a3 = (k * Math.PI) / 3;
-      ctx.beginPath();
-      ctx.arc(cx + 2 * r * Math.cos(a3), cy + 2 * r * Math.sin(a3), r, 0, Math.PI * 2);
-      ctx.stroke();
+    try {
+      drawDualSessionGraphs(ctx, {
+        width: SUMMARY_GRAPH_W,
+        height: SUMMARY_GRAPH_H,
+        gap: DUAL_GRAPH_GAP,
+        now: t1,
+        visibleMs: visibleMs,
+        bpm: { points: series.bpm || [], y: bpmY },
+        hrv: { points: series.hrv || [], y: hrvY },
+        hrvEstablishing: false,
+        hrvPlaceholder: hrvEmpty ? 'no HRV' : null
+      });
+      flushCanvas(ctx);
+    } catch (e) {
+      console.warn('summary graph paint failed', e);
     }
   },
 
@@ -328,10 +341,12 @@ export default {
 </script>
 
 <page class="page-root">
-  <!-- Band 1: Flower of Life canvas — 96px -->
-  <canvas id="summaryCanvas" class="flower-canvas" width="96" height="96"></canvas>
+  <!-- Band 1: full-session BPM + HRV (~85% width, centered, stacked) -->
+  <view class="graphs-band">
+    <canvas id="summaryGraphs" class="graph-canvas" width="408" height="94"></canvas>
+  </view>
 
-  <!-- Band 2: heading + reflective prompt — 36px -->
+  <!-- Band 2: heading + reflective prompt -->
   <view class="heading-block">
     <text class="heading">{{heading}}</text>
     <text class="prompt">{{prompt}}</text>
@@ -416,15 +431,26 @@ export default {
   align-items: center;
 }
 
-/* Band 1: Flower of Life canvas — 96px */
-.flower-canvas {
-  width: 96px;
-  height: 96px;
+/* Band 1: full-session graphs — horizontally centered */
+.graphs-band {
+  width: 100%;
+  margin-bottom: 4px;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  align-self: center;
+}
+.graph-canvas {
+  width: 408px;
+  height: 94px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
-/* Band 2: heading + prompt — 36px */
+/* Band 2: heading + prompt */
 .heading-block {
-  height: 36px;
+  height: 28px;
   display: flex;
   flex-direction: column;
   align-items: center;

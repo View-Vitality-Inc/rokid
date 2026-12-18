@@ -47,7 +47,7 @@ export class RrBuffer {
    * @param {{ windowMs?: number, maxLen?: number }} [opts]
    */
   constructor(opts = {}) {
-    this.windowMs = opts.windowMs ?? 45_000;
+    this.windowMs = opts.windowMs ?? 30_000;
     this.maxLen = opts.maxLen ?? 64;
     /** @type {{ t: number, rrMs: number }[]} */
     this.items = [];
