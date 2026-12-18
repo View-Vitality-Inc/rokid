@@ -124,6 +124,11 @@ export default {
 
   onShow() {
     this._selectArmedAt = Date.now();
+    this._kickSpeech();
+  },
+
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
   },
 
   _onVoiceCmd(cmd) {
@@ -134,6 +139,7 @@ export default {
       return;
     }
     if (cmd === 'begin' || cmd === 'start') {
+      // "Begin" / "Begin breathing" / "start" → same as BEGIN / confirm
       if (this.data.selectPhase === 'protocol') {
         this._confirmProtocol();
       } else if (this.data.selectPhase === 'rounds') {
@@ -361,6 +367,7 @@ export default {
   },
 
   _confirmRounds() {
+    this._kickSpeech();
     this.beginBreathing();
   },
 
@@ -384,6 +391,7 @@ export default {
   // --- Pair / begin ---
 
   _activatePrimary() {
+    this._kickSpeech();
     const state = this.data.connState;
     if (state === 'connected') {
       // Already connected — if in protocol phase, Enter confirms protocol
@@ -506,6 +514,7 @@ export default {
     } catch (e) {
       /* ignore */
     }
+    this._kickSpeech();
     this._activatePrimary();
   },
 
@@ -521,6 +530,7 @@ export default {
   },
 
   onKeyUp(event) {
+    this._kickSpeech();
     const code = String(
       (event && event.code) || (event && event.key) ||
       (event && event.detail && event.detail.code) || ''
@@ -679,6 +689,16 @@ export default {
 
   <!-- Band: flex gap (negative space) -->
   <view class="flex-gap"></view>
+
+  <!-- Band: BEGIN mid-screen (rounds phase) -->
+  <view class="cta-row" ink:if="{{selectPhase === 'rounds'}}">
+    <view class="cta-wrap">
+      <view class="cta" bindtap="_confirmRounds">
+        <text class="cta-text">BEGIN</text>
+      </view>
+      <text class="voice-cmd">Begin</text>
+    </view>
+  </view>
 
   <!-- Band: CTA button (pair/idle/error states only) -->
   <view class="cta-row" ink:if="{{selectPhase === 'none'}}">

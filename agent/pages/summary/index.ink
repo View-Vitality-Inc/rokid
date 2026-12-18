@@ -128,10 +128,15 @@ export default {
 
   onShow() {
     this._armedAt = Date.now();
+    this._kickSpeech();
   },
 
   onUnload() {
     this._speech?.stop?.();
+  },
+
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
   },
 
   onReady() {
@@ -183,14 +188,17 @@ export default {
   },
 
   again() {
+    this._kickSpeech();
     wx.redirectTo({ url: '/pages/connect/index' });
   },
 
   home() {
+    this._kickSpeech();
     wx.reLaunch({ url: '/pages/home/index' });
   },
 
   _activateSelected() {
+    this._kickSpeech();
     if (this.data.selectedIdx === 0) {
       this.again();
     } else {
@@ -209,10 +217,12 @@ export default {
     } catch (e) {
       /* ignore */
     }
+    this._kickSpeech();
     this._activateSelected();
   },
 
   onKeyUp(event) {
+    this._kickSpeech();
     var code = (event && event.code) || (event && event.key) || (event && event.detail && event.detail.code) || '';
 
     // Phantom key guard — drop keys within 800ms of page arm

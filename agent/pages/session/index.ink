@@ -122,6 +122,7 @@ export default {
       isDemo: mode === 'mock',
       showDemo: mode === 'mock'
     });
+    // note: ASR may need a later gesture kick (AIUI start() user-activation)
     this._orch.start().catch((err) => {
       self._lastError = String(err?.message || err);
       self._setSessionError(
@@ -139,9 +140,14 @@ export default {
   },
 
   onShow() {
+    this._kickSpeech();
     if (!this._rafId && this.data.sessionPhase === 'PACED') {
       this._startRaf();
     }
+  },
+
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
   },
 
   onHide() {
@@ -520,6 +526,7 @@ export default {
   // --- Two-stage stop ---
 
   _handleEnter() {
+    this._kickSpeech();
     if (this.data.sessionPhase === 'ERROR') {
       this.retry();
       return;
@@ -628,10 +635,12 @@ export default {
     } catch (e) {
       /* ignore */
     }
+    this._kickSpeech();
     this._handleEnter();
   },
 
   onKeyUp(event) {
+    this._kickSpeech();
     const code = extractKeyCode(event);
 
     // Dev overlay open: intercept keys, Backspace closes

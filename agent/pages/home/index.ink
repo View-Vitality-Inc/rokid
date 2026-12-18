@@ -26,7 +26,7 @@ export default {
     const self = this;
     this._speech = createSpeechAdapter({
       onCommand: (cmd) => {
-        if (cmd === 'start') self.startSession();
+        if (cmd === 'start' || cmd === 'begin') self.startSession();
       }
     });
     this._speech.start();
@@ -36,6 +36,9 @@ export default {
   },
   onReady() {
     this._drawFlowerOfLife();
+  },
+  _kickSpeech() {
+    this._speech?.kick?.() || this._speech?.start?.();
   },
   _drawFlowerOfLife() {
     const ctx = wx.createCanvasContext('flowerCanvas');
@@ -81,6 +84,7 @@ export default {
     }
   },
   startSession() {
+    this._kickSpeech();
     const now = Date.now();
     if (this._lastStartAt && now - this._lastStartAt < 400) return;
     this._lastStartAt = now;
@@ -92,9 +96,11 @@ export default {
     } catch {
       /* ignore */
     }
+    this._kickSpeech();
     this.startSession();
   },
   onKeyUp(event) {
+    this._kickSpeech();
     const code = event?.code || event?.key || event?.detail?.code || '';
     if (code === 'Backspace') return;
     if (code === 'Enter' || code === 'enter') {
