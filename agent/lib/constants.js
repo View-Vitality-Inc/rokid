@@ -47,6 +47,24 @@ export const AGENT_WAKE_NOTE =
 export const H10_MIN_FIRMWARE = '4.0.4';
 
 /**
+ * Box breathing protocols (Sama Vritti / square breathing).
+ * Each phase — inhale, hold-in, exhale, hold-out — lasts the stated seconds.
+ * The protocol id is the dash-joined phase durations, e.g. "4-4-4-4".
+ */
+export const BOX_PROTOCOLS = [
+  { id: '3-3-3-3', label: '3-3-3-3', inhaleS: 3, holdInS: 3, exhaleS: 3, holdOutS: 3, cycleS: 12 },
+  { id: '4-4-4-4', label: '4-4-4-4', inhaleS: 4, holdInS: 4, exhaleS: 4, holdOutS: 4, cycleS: 16 },
+  { id: '5-5-5-5', label: '5-5-5-5', inhaleS: 5, holdInS: 5, exhaleS: 5, holdOutS: 5, cycleS: 20 },
+];
+
+/** Default protocol — 4-4-4-4 is the most common box-breathing cadence. */
+export const DEFAULT_BOX_PROTOCOL_ID = '4-4-4-4';
+
+export const DEFAULT_ROUNDS = 3;
+export const MIN_ROUNDS = 1;
+export const MAX_ROUNDS = 9;
+
+/**
  * Studio Permission Dependencies UI rendered empty for Bluetooth (2026-12-14).
  * BLE central permission string remains UNVERIFIED until device proof.
  */

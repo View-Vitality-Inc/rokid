@@ -7,7 +7,7 @@ import {
   PACED_DEFAULT_MS,
   RR_WINDOW_MS,
 } from './constants.js';
-import { AdaptivePacer } from './adaptive-pacer.js';
+import { AdaptivePacer, BoxPacer } from './adaptive-pacer.js';
 import { RrBuffer } from './rr-clean.js';
 import { computeRmssd, rmssdTrend } from './hrv-rmssd.js';
 
@@ -40,13 +40,24 @@ export class SessionOrchestrator {
   constructor(opts) {
     this.source = opts.source;
     this.baselineMs = opts.baselineMs ?? BASELINE_MS;
-    this.pacedMs = opts.pacedMs ?? PACED_DEFAULT_MS;
     this.adaptTickMs = opts.adaptTickMs ?? ADAPT_TICK_MS;
     this.cooldownMs = opts.cooldownMs ?? COOLDOWN_MS;
     this.now = opts.now || (() => Date.now());
     this.onUpdate = opts.onUpdate || (() => {});
 
-    this.pacer = new AdaptivePacer();
+    // Box-breathing protocol path: when a protocol is supplied, use a fixed
+    // 4-phase BoxPacer and derive pacedMs from rounds × cycleSeconds.
+    // Otherwise fall back to the existing adaptive pacer with default 240s.
+    this.protocol = opts.protocol ?? null;
+    if (this.protocol) {
+      this.pacer = new BoxPacer(this.protocol);
+      this.pacedMs = opts.pacedMs ?? (this.protocol.rounds
+        ? this.protocol.rounds * this.pacer.cycleSeconds() * 1000
+        : PACED_DEFAULT_MS);
+    } else {
+      this.pacer = new AdaptivePacer();
+      this.pacedMs = opts.pacedMs ?? PACED_DEFAULT_MS;
+    }
     this.rrBuffer = new RrBuffer({ windowMs: RR_WINDOW_MS });
     this.phase = SessionPhase.IDLE;
     this.phaseStartedAt = null;
@@ -209,7 +220,11 @@ export class SessionOrchestrator {
 
   _resetMetrics() {
     this.rrBuffer.clear();
-    this.pacer.reset(DEFAULT_RATE_BPM);
+    if (this.protocol) {
+      this.pacer.reset();
+    } else {
+      this.pacer.reset(DEFAULT_RATE_BPM);
+    }
     this.lastSample = null;
     this.baselineHr = null;
     this.baselineRmssd = null;
@@ -262,7 +277,11 @@ export class SessionOrchestrator {
         this.phase = SessionPhase.PACED;
         this.phaseStartedAt = t;
         this._lastAdaptAt = t;
-        this.pacer.reset(DEFAULT_RATE_BPM);
+        if (this.protocol) {
+          this.pacer.reset();
+        } else {
+          this.pacer.reset(DEFAULT_RATE_BPM);
+        }
         // Wire mock RSA to live pacer phase when source supports it
         if ('getPacerPhase' in this.source) {
           this.source.getPacerPhase = () =>
@@ -287,6 +306,8 @@ export class SessionOrchestrator {
 
   _maybeAdapt(t) {
     if (this.phase !== SessionPhase.PACED) return;
+    // Box breathing is fixed-cadence — no adaptation.
+    if (this.protocol) return;
     if (this._lastAdaptAt == null) {
       this._lastAdaptAt = t;
       return;

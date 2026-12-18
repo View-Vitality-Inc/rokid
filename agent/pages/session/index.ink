@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "Session",
-  "description": "Guided breathing session with live HR/RMSSD and adaptive pacer. DBG overlay for wireless bring-up without logcat."
+  "description": "Guided breathing session with animated pacer ring, live HR/HRV, and adaptive pacing. Wellness only."
 }
 </script>
 
@@ -9,8 +9,8 @@
 import { MockHeartRateSource } from '../../lib/mock-heart-rate-source.js';
 import { BleHeartRateSource } from '../../lib/ble-heart-rate-source.js';
 import { SessionOrchestrator } from '../../lib/session-orchestrator.js';
+import { BOX_PROTOCOLS } from '../../lib/constants.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
-import { DISCLAIMER } from '../../lib/constants.js';
 import {
   extractKeyCode,
   formatSessionDebugLines,
@@ -30,23 +30,37 @@ function fmtRmssd(v) {
   return v == null || !Number.isFinite(v) ? '—' : String(Math.round(v));
 }
 
+const STOP_CONFIRM_WINDOW_MS = 3000;
+const ENTER_DEBOUNCE_MS = 400;
+
 export default {
   data: {
-    phaseLabel: 'Starting…',
+    sessionPhase: 'CONNECTING',
+    phaseLabel: 'Connecting…',
+    countdownText: '',
+    showCanvas: true,
+    showError: false,
+    errorText: '',
+    ringLabel: '',
     hrText: '—',
+    hrFreshness: 'connecting',
     rmssdText: '—',
     trendText: '',
-    pacerLabel: 'UNPACED',
-    rateText: '6.0 bpm',
-    timingText: 'baseline unpaced',
-    leftText: '',
-    adaptText: 'last adapt: —',
+    rateText: '—',
+    timingText: '',
+    buttonLabel: 'STOP',
+    stopArmed: false,
+    stopHint: '',
     modeLabel: 'mock',
-    debugVisible: false,
-    debugText: '',
-    disclaimer: DISCLAIMER
+    isDemo: false,
+    statusGlyph: '\u25CB',
+    statusLabel: 'connecting',
+    showDemo: false,
+    devOverlay: false,
+    devText: ''
   },
-  onLoad() {
+
+  onLoad(query) {
     const app = getApp();
     const mode = app?.globalData?.sourceMode || 'mock';
     const scenario = app?.globalData?.mockScenario || 'responder';
@@ -54,59 +68,91 @@ export default {
     if (app?.globalData) app.globalData.bleDevice = null;
     this._mode = mode;
     this._lastError = null;
+    this._rafId = null;
+    this._stopConfirmTimer = null;
+    this._lastEnterAt = 0;
+
+    // Parse optional box-breathing protocol + rounds from route params
+    let protocolOpts = null;
+    let protocolId = '';
+    if (query && query.protocol) {
+      const proto = BOX_PROTOCOLS.find(function (p) { return p.id === query.protocol; });
+      if (proto) {
+        const rounds = parseInt(query.rounds, 10);
+        const safeRounds = Number.isFinite(rounds) && rounds > 0 ? rounds : 3;
+        protocolId = proto.id;
+        protocolOpts = {
+          inhaleS: proto.inhaleS,
+          holdInS: proto.holdInS,
+          exhaleS: proto.exhaleS,
+          holdOutS: proto.holdOutS,
+          rounds: safeRounds
+        };
+      }
+    }
+    this._protocolId = protocolId;
+    this._protocolOpts = protocolOpts;
+    this._initSource(mode, scenario, bleDevice);
+  },
+
+  _initSource(mode, scenario, bleDevice) {
     const source =
       mode === 'ble'
-        ? new BleHeartRateSource({
-            device: bleDevice,
-            allowPicker: false
-          })
+        ? new BleHeartRateSource({ device: bleDevice, allowPicker: false })
         : new MockHeartRateSource({ scenario });
     this._source = source;
     const self = this;
-    this._orch = new SessionOrchestrator({
+    const orchOpts = {
       source,
       onUpdate(snap) {
         self._applySnap(snap);
       }
-    });
+    };
+    if (this._protocolOpts) {
+      orchOpts.protocol = this._protocolOpts;
+    }
+    this._orch = new SessionOrchestrator(orchOpts);
     this._speech = createSpeechAdapter({
       onCommand: (cmd) => self._onVoiceCmd(cmd)
     });
     this._speech.start();
-    this.setData({ modeLabel: mode });
+    this.setData({
+      modeLabel: mode,
+      isDemo: mode === 'mock',
+      showDemo: mode === 'mock'
+    });
     this._orch.start().catch((err) => {
       self._lastError = String(err?.message || err);
-      self.setData({
-        phaseLabel: 'ERROR',
-        adaptText:
-          mode === 'ble'
-            ? 'BLE connect failed — try demo signal'
-            : 'mock source failed',
-        debugVisible: true,
-        debugText: formatSessionDebugLines({
-          mode,
-          sourceState: source.getState?.(),
-          lastError: self._lastError,
-          parseErrors: source.getParseErrorCount?.() || 0,
-          reconnectAttempt: source.getDebugSnapshot?.()?.reconnectAttempt || 0
-        }).join('\n')
-      });
+      self._setSessionError(
+        mode === 'ble'
+          ? 'Sensor connect failed'
+          : 'Signal source failed'
+      );
       console.warn(err);
     });
     this._armUiTick();
   },
-  /**
-   * 2-finger double-tap blanks the HUD but historically left timers/orchestrator
-   * running → countdown continued and SUMMARY+TTS still fired. Abort here.
-   * 1-finger double-tap Back remains unintercepted (Backspace → host); that path
-   * also hits onHide/onUnload and must not open summary TTS.
-   */
+
+  onReady() {
+    this._drawStaticRing();
+  },
+
+  onShow() {
+    if (!this._rafId && this.data.sessionPhase === 'PACED') {
+      this._startRaf();
+    }
+  },
+
   onHide() {
     this._abortSession('display_off');
   },
+
   onUnload() {
     this._abortSession('page_unload');
   },
+
+  // --- UI tick (250ms) for text data ---
+
   _armUiTick() {
     const tick = () => {
       if (!this._orch || this._orch._ended) return;
@@ -116,15 +162,314 @@ export default {
     };
     this._uiTimer = setTimeout(tick, 250);
   },
+
+  // --- Breathing ring canvas ---
+
+  _drawStaticRing() {
+    const ctx = wx.createCanvasContext('breathCanvas');
+    if (!ctx) return;
+    const w = 120;
+    const h = 120;
+    const cx = w / 2;
+    const cy = h / 2;
+    const r = 5;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(64,255,94,0.48)';
+
+    // Flower of Life — static, contracted (baseline / unpaced)
+    this._strokeFlowerOfLife(ctx, cx, cy, r);
+
+    ctx.fillStyle = 'rgba(64,255,94,0.48)';
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('UNPACED', cx, cy + 2 * r + 12);
+  },
+
+  _strokeFlowerOfLife(ctx, cx, cy, r) {
+    // Center circle
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 6 first-ring circles at distance r, 60° intervals
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.arc(cx + r * Math.cos(a), cy + r * Math.sin(a), r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 6 second-ring circles at distance r*sqrt(3), offset 30°
+    const d2 = r * Math.sqrt(3);
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + Math.PI / 6;
+      ctx.beginPath();
+      ctx.arc(cx + d2 * Math.cos(a), cy + d2 * Math.sin(a), r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 6 outer circles at distance 2r, 60° intervals
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.arc(cx + 2 * r * Math.cos(a), cy + 2 * r * Math.sin(a), r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  },
+
+  _drawBreathRing() {
+    const ctx = wx.createCanvasContext('breathCanvas');
+    if (!ctx) return;
+    const w = 120;
+    const h = 120;
+    const cx = w / 2;
+    const cy = h / 2;
+    // Flower of Life base radius: contracted (end of exhale) → expanded (end of inhale)
+    // At maxR=12, outer extent = 2*12 = 24px from center → 48px diameter, fits 120px canvas
+    const baseR = 5;
+    const maxR = 12;
+
+    let phase = 0;
+    let inhaling = false;
+    let holdingIn = false;
+    let exhaling = false;
+    let holdingOut = false;
+    let isBox = false;
+    if (this._orch && !this._orch._ended) {
+      const snap = this._orch.snapshot();
+      const pacer = snap.pacer;
+      if (pacer) {
+        phase = pacer.phase || 0;
+        inhaling = pacer.inhaling;
+        holdingIn = pacer.holdingIn;
+        exhaling = pacer.exhaling;
+        holdingOut = pacer.holdingOut;
+        isBox = this._protocolOpts != null;
+      }
+    }
+
+    ctx.clearRect(0, 0, w, h);
+
+    let r;
+    let strokeStyle;
+    let lineWidth;
+    let label;
+
+    if (isBox) {
+      // Box breathing 4-phase visual:
+      // inhale — Flower of Life expands from baseR to maxR (sinusoidal)
+      // hold-in — static at maxR (no expansion/contraction)
+      // exhale — Flower of Life contracts from maxR to baseR (sinusoidal)
+      // hold-out — static at baseR (no expansion/contraction)
+      if (inhaling) {
+        // Phase 0→b1 within inhale segment: 0→1 sinusoidal
+        var inhaleFrac = this._protocolOpts.inhaleS / (this._protocolOpts.inhaleS + this._protocolOpts.holdInS + this._protocolOpts.exhaleS + this._protocolOpts.holdOutS);
+        var localT = Math.min(1, phase / inhaleFrac);
+        var t = 0.5 * (1 - Math.cos(localT * Math.PI));
+        r = baseR + (maxR - baseR) * t;
+        strokeStyle = 'rgba(64,255,94,1)';
+        lineWidth = 2;
+        label = 'INHALE';
+      } else if (holdingIn) {
+        r = maxR;
+        strokeStyle = 'rgba(64,255,94,0.72)';
+        lineWidth = 1;
+        label = 'HOLD';
+      } else if (exhaling) {
+        // Exhale segment: contract from maxR to baseR
+        var b1 = this._protocolOpts.inhaleS / this._protocolOpts.inhaleS;
+        var b2 = (this._protocolOpts.inhaleS + this._protocolOpts.holdInS) / (this._protocolOpts.inhaleS + this._protocolOpts.holdInS + this._protocolOpts.exhaleS + this._protocolOpts.holdOutS);
+        var b3 = b2 + this._protocolOpts.exhaleS / (this._protocolOpts.inhaleS + this._protocolOpts.holdInS + this._protocolOpts.exhaleS + this._protocolOpts.holdOutS);
+        var exhaleStart = b2;
+        var exhaleEnd = b3;
+        var exhaleLocalT = Math.min(1, Math.max(0, (phase - exhaleStart) / (exhaleEnd - exhaleStart)));
+        var t2 = 0.5 * (1 - Math.cos(exhaleLocalT * Math.PI));
+        r = maxR - (maxR - baseR) * t2;
+        strokeStyle = 'rgba(64,255,94,0.72)';
+        lineWidth = 1;
+        label = 'EXHALE';
+      } else {
+        // hold-out — static at baseR
+        r = baseR;
+        strokeStyle = 'rgba(64,255,94,0.48)';
+        lineWidth = 1;
+        label = 'HOLD';
+      }
+    } else {
+      // Original adaptive 2-phase: sinusoidal inhale/exhale
+      const t = 0.5 * (1 - Math.cos(phase * Math.PI * 2));
+      r = baseR + (maxR - baseR) * t;
+      strokeStyle = inhaling
+        ? 'rgba(64,255,94,1)'
+        : 'rgba(64,255,94,0.72)';
+      lineWidth = inhaling ? 2 : 1;
+      label = inhaling ? 'INHALE' : 'EXHALE';
+    }
+
+    ctx.lineWidth = lineWidth;
+    ctx.strokeStyle = strokeStyle;
+    this._strokeFlowerOfLife(ctx, cx, cy, r);
+
+    // Phase label below the pattern
+    ctx.fillStyle = strokeStyle;
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, cy + 2 * r + 10);
+  },
+
+  _startRaf() {
+    if (this._rafId) return;
+    const loop = () => {
+      if (!this._orch || this._orch._ended) {
+        this._rafId = null;
+        return;
+      }
+      this._drawBreathRing();
+      this._rafId = requestAnimationFrame(loop);
+    };
+    this._rafId = requestAnimationFrame(loop);
+  },
+
+  _stopRaf() {
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+  },
+
+  // --- State management ---
+
   _applySnap(snap) {
     if (!snap || this._suppressSummaryNav) return;
-    const left =
-      snap.phase === 'PACED'
-        ? 'paced ' + fmtMs(snap.pacedLeftMs) + ' left'
-        : snap.phase === 'BASELINE'
-          ? 'baseline ' + fmtMs(Math.max(0, 60000 - snap.phaseElapsedMs))
-          : snap.phase;
+
+    // Error / abort detection
+    if (snap.phase === 'SUMMARY' && (snap.summary?.aborted || snap.summary?.reason === 'sensor_disconnect')) {
+      this._setSessionError('Sensor disconnected');
+      return;
+    }
+
+    // Normal summary navigation
+    if (snap.phase === 'SUMMARY' && !this._navigating) {
+      this._navigating = true;
+      const app = getApp();
+      if (app?.globalData) app.globalData.lastSummary = snap.summary;
+      this._tearDown();
+      wx.redirectTo({ url: '/pages/summary/index' });
+      return;
+    }
+
+    const phase = snap.phase;
+    const pacer = snap.pacer || {};
     const dbg = snap.sourceDebug || {};
+
+    // HR freshness
+    let freshness = '—';
+    if (snap.hrBpm == null) {
+      freshness = phase === 'BASELINE' || phase === 'CONNECTING' ? 'connecting' : '—';
+    } else if (snap.contact === false) {
+      freshness = 'stale';
+    } else {
+      freshness = 'live';
+    }
+
+    // RMSSD trend
+    let trend = '';
+    if (snap.rmssd != null && snap.baselineRmssd != null) {
+      if (snap.rmssd > snap.baselineRmssd + 1) trend = '\u25B2';
+      else if (snap.rmssd < snap.baselineRmssd - 1) trend = '\u25BC';
+      else trend = '\u2014';
+    }
+
+    // Countdown
+    let countdown = '';
+    if (phase === 'BASELINE') {
+      countdown = fmtMs(Math.max(0, 60000 - snap.phaseElapsedMs)) + ' remaining';
+    } else if (phase === 'PACED') {
+      countdown = fmtMs(snap.pacedLeftMs) + ' remaining';
+    } else if (phase === 'COOLDOWN') {
+      countdown = fmtMs(Math.max(0, 10000 - snap.phaseElapsedMs)) + ' remaining';
+    }
+
+    // Rate + timing
+    let rate = '—';
+    let timing = '';
+    if (phase === 'BASELINE' || phase === 'CONNECTING') {
+      rate = 'unpaced';
+    } else if (this._protocolId) {
+      // Box breathing — show protocol id + 4-phase timing
+      rate = 'box ' + this._protocolId;
+      var iS = pacer.inhaleS != null ? pacer.inhaleS : 0;
+      var hiS = pacer.holdInS != null ? pacer.holdInS : 0;
+      var eS = pacer.exhaleS != null ? pacer.exhaleS : 0;
+      var hoS = pacer.holdOutS != null ? pacer.holdOutS : 0;
+      timing = iS + 's \u2191  ' + hiS + 's \u00B7  ' + eS + 's \u2193  ' + hoS + 's \u00B7';
+    } else {
+      rate = (pacer.rateBpm != null ? pacer.rateBpm.toFixed(1) : '6.0') + ' bpm';
+      timing =
+        (pacer.inhaleS?.toFixed?.(1) || '4.0') +
+        's \u2191  \u00B7  ' +
+        (pacer.exhaleS?.toFixed?.(1) || '6.0') +
+        's \u2193';
+    }
+
+    // Status
+    let glyph = '\u25CB';
+    let status = 'connecting';
+    if (freshness === 'live') {
+      glyph = '\u25CF';
+      status = 'live';
+    } else if (freshness === 'stale') {
+      glyph = '\u25CB';
+      status = 'stale';
+    }
+
+    // Phase label
+    let phaseLabel = 'Connecting…';
+    let ringLabel = '';
+    if (phase === 'BASELINE') {
+      phaseLabel = 'BASELINE';
+      ringLabel = 'UNPACED';
+    } else if (phase === 'PACED') {
+      phaseLabel = 'PACED';
+      ringLabel = pacer.label || '—';
+    } else if (phase === 'COOLDOWN') {
+      phaseLabel = 'COOLDOWN';
+      ringLabel = pacer.label || '—';
+    }
+
+    const showCanvas = phase !== 'SUMMARY';
+
+    // RMSSD text
+    let rmssdText;
+    if (phase === 'BASELINE' || phase === 'CONNECTING') {
+      rmssdText = snap.rmssd != null ? fmtRmssd(snap.rmssd) : 'measuring…';
+    } else {
+      rmssdText = fmtRmssd(snap.rmssd);
+    }
+
+    const patch = {
+      sessionPhase: phase,
+      phaseLabel: phaseLabel,
+      countdownText: countdown,
+      showCanvas: showCanvas,
+      showError: false,
+      ringLabel: ringLabel,
+      hrText: snap.hrBpm != null ? String(snap.hrBpm) : '—',
+      hrFreshness: freshness,
+      rmssdText: rmssdText,
+      trendText: trend,
+      rateText: rate,
+      timingText: timing,
+      buttonLabel: 'STOP',
+      statusGlyph: glyph,
+      statusLabel: status
+    };
+
+    // Dev text
     const debugLines = formatSessionDebugLines({
       mode: this._mode,
       sourceState: snap.sourceState || dbg.state,
@@ -137,85 +482,197 @@ export default {
       lastError: this._lastError || dbg.lastError,
       lastRrMs: snap.lastRrMs
     });
-    const patch = {
-      phaseLabel: snap.phase,
-      hrText: snap.hrBpm != null ? String(snap.hrBpm) : '—',
-      rmssdText: fmtRmssd(snap.rmssd),
-      trendText:
-        snap.rmssdTrend === 'up' ? '▲' : snap.rmssdTrend === 'down' ? '▼' : '',
-      pacerLabel: snap.pacer?.label || '—',
-      rateText: (snap.pacer?.rateBpm != null ? snap.pacer.rateBpm.toFixed(1) : '6.0') + ' bpm',
-      timingText:
-        snap.phase === 'BASELINE'
-          ? 'unpaced baseline'
-          : (snap.pacer?.inhaleS?.toFixed?.(1) || '4.0') +
-            's ↑  ·  ' +
-            (snap.pacer?.exhaleS?.toFixed?.(1) || '6.0') +
-            's ↓',
-      leftText: left,
-      adaptText: 'last adapt: ' + (snap.pacer?.lastReason || '—'),
-      modeLabel: this._mode || 'mock'
-    };
-    if (this.data.debugVisible) {
-      patch.debugText = debugLines.join('\n');
-    }
     this._lastDebugText = debugLines.join('\n');
+    if (this.data.devOverlay) {
+      patch.devText = this._lastDebugText;
+    }
+
     this.setData(patch);
-    if (snap.phase === 'SUMMARY' && !this._navigating) {
-      this._navigating = true;
-      const app = getApp();
-      if (app?.globalData) app.globalData.lastSummary = snap.summary;
-      this._tearDown();
-      wx.redirectTo({ url: '/pages/summary/index' });
+
+    // Manage RAF based on phase
+    if (phase === 'PACED' || phase === 'COOLDOWN') {
+      if (!this._rafId) this._startRaf();
+    } else {
+      this._stopRaf();
+      if (phase === 'BASELINE') {
+        this._drawStaticRing();
+      }
     }
   },
-  toggleDebug() {
-    const next = !this.data.debugVisible;
+
+  _setSessionError(message) {
+    this._stopRaf();
     this.setData({
-      debugVisible: next,
-      debugText: next ? this._lastDebugText || '…' : ''
+      sessionPhase: 'ERROR',
+      showCanvas: false,
+      showError: true,
+      errorText: message || 'Sensor disconnected',
+      buttonLabel: 'RETRY',
+      statusGlyph: '\u25CB',
+      statusLabel: 'disconnected',
+      hrFreshness: 'stale'
     });
   },
-  /**
-   * Temple swipe toggles DBG (no touch HUD). Never GlobalHook / Backspace —
-   * double-tap Back must reach the host (leave session / close agent).
-   */
-  onKeyUp(event) {
-    const code = extractKeyCode(event);
-    if (code === 'Backspace' || code === 'GlobalHook') return;
-    if (!isTempleSwipeCode(code)) return;
-    const now = Date.now();
-    if (this._lastSwipeAt && now - this._lastSwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
-      try {
-        event?.preventDefault?.();
-      } catch {
-        /* ignore */
-      }
+
+  // --- Two-stage stop ---
+
+  _handleEnter() {
+    if (this.data.sessionPhase === 'ERROR') {
+      this.retry();
       return;
     }
-    this._lastSwipeAt = now;
-    try {
-      event?.preventDefault?.();
-    } catch {
-      /* ignore */
+    if (this.data.sessionPhase === 'COOLDOWN' || this.data.sessionPhase === 'SUMMARY') {
+      return;
     }
-    this.toggleDebug();
+    const now = Date.now();
+    if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
+    this._lastEnterAt = now;
+
+    if (this.data.stopArmed) {
+      this._clearStopConfirm();
+      this.endSession();
+    } else {
+      this.setData({
+        stopArmed: true,
+        stopHint: 'Press again to stop'
+      });
+      this._stopConfirmTimer = setTimeout(() => {
+        this.setData({ stopArmed: false, stopHint: '' });
+        this._stopConfirmTimer = null;
+      }, STOP_CONFIRM_WINDOW_MS);
+    }
   },
+
+  _clearStopConfirm() {
+    if (this._stopConfirmTimer) {
+      clearTimeout(this._stopConfirmTimer);
+      this._stopConfirmTimer = null;
+    }
+    this.setData({ stopArmed: false, stopHint: '' });
+  },
+
+  // --- Retry after error ---
+
+  retry() {
+    this._tearDown();
+    this._navigating = false;
+    this._suppressSummaryNav = false;
+    this._aborted = false;
+    this._lastError = null;
+    const app = getApp();
+    const mode = this._mode || 'mock';
+    const scenario = app?.globalData?.mockScenario || 'responder';
+    this.setData({
+      sessionPhase: 'CONNECTING',
+      phaseLabel: 'Connecting…',
+      countdownText: '',
+      showCanvas: true,
+      showError: false,
+      errorText: '',
+      hrText: '—',
+      hrFreshness: 'connecting',
+      rmssdText: '—',
+      trendText: '',
+      rateText: '—',
+      timingText: '',
+      buttonLabel: 'STOP',
+      stopArmed: false,
+      stopHint: '',
+      statusGlyph: '\u25CB',
+      statusLabel: 'connecting'
+    });
+    this._initSource(mode, scenario, null);
+  },
+
+  // --- Voice commands ---
+
   _onVoiceCmd(cmd) {
     if (cmd === 'stop') this.endSession();
     else if (cmd === 'slower') this.slower();
     else if (cmd === 'faster') this.faster();
   },
+
   slower() {
     this._orch?.requestSlower();
   },
+
   faster() {
     this._orch?.requestFaster();
   },
+
   endSession() {
     this._orch?.stop('user_stop');
   },
-  /** Stop timers/source without SUMMARY navigation or TTS. */
+
+  // --- Dev overlay ---
+
+  toggleDevOverlay() {
+    const next = !this.data.devOverlay;
+    this.setData({
+      devOverlay: next,
+      devText: next ? this._lastDebugText || '…' : ''
+    });
+  },
+
+  // --- Lifecycle / input ---
+
+  onVoiceWakeup(event) {
+    try {
+      event && event.preventDefault && event.preventDefault();
+    } catch (e) {
+      /* ignore */
+    }
+    this._handleEnter();
+  },
+
+  onKeyUp(event) {
+    const code = extractKeyCode(event);
+
+    // Dev overlay open: intercept keys, Backspace closes
+    if (this.data.devOverlay) {
+      if (code === 'Backspace') {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        this.setData({ devOverlay: false });
+        return;
+      }
+      if (isTempleSwipeCode(code)) {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        return;
+      }
+      if (code === 'Enter' || code === 'enter') return;
+      return;
+    }
+
+    if (code === 'Backspace' || code === 'GlobalHook') return;
+
+    // Temple swipe toggles dev overlay
+    if (isTempleSwipeCode(code)) {
+      const now = Date.now();
+      if (this._lastSwipeAt && now - this._lastSwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
+        try {
+          event && event.preventDefault && event.preventDefault();
+        } catch (e) {
+          /* ignore */
+        }
+        return;
+      }
+      this._lastSwipeAt = now;
+      try {
+        event && event.preventDefault && event.preventDefault();
+      } catch (e) {
+        /* ignore */
+      }
+      this.toggleDevOverlay();
+      return;
+    }
+
+    if (code === 'Enter' || code === 'enter') {
+      this._handleEnter();
+    }
+  },
+
+  // --- Teardown ---
+
   _abortSession(reason) {
     if (this._aborted) {
       this._tearDown();
@@ -224,6 +681,8 @@ export default {
     this._aborted = true;
     this._suppressSummaryNav = true;
     this._navigating = true;
+    this._clearStopConfirm();
+    this._stopRaf();
     if (this._orch && !this._orch._ended) {
       try {
         this._orch.abort(reason);
@@ -233,11 +692,13 @@ export default {
     }
     this._tearDown();
   },
+
   _tearDown() {
     if (this._uiTimer) clearTimeout(this._uiTimer);
     this._uiTimer = null;
+    this._stopRaf();
+    this._clearStopConfirm();
     this._speech?.stop?.();
-    // Prefer abort (no SUMMARY). Legacy stop only if somehow still running.
     if (this._orch && !this._orch._ended) {
       try {
         this._orch.abort('page_unload');
@@ -249,132 +710,306 @@ export default {
 };
 </script>
 
-<page class="page">
-  <view class="metrics">
-    <text class="hr">{{hrText}} bpm</text>
-    <text class="rmssd">RMSSD {{rmssdText}} ms {{trendText}}</text>
+<page class="page-root">
+  <!-- Band 1: phase + countdown — 28px -->
+  <view class="phase-band">
+    <text class="phase-label">{{phaseLabel}}</text>
+    <text class="countdown">{{countdownText}}</text>
   </view>
-  <view class="meta-row">
-    <text class="mode">src {{modeLabel}}</text>
-    <view class="chip tiny" bindtap="toggleDebug"><text class="chip-text">DBG</text></view>
+
+  <!-- Band 2: breathing ring canvas / error — 120px -->
+  <view class="ring-band">
+    <canvas ink:if="{{showCanvas}}" id="breathCanvas" class="breath-canvas" width="120" height="120"></canvas>
+    <view ink:if="{{showError}}" class="error-display">
+      <text class="error-glyph">✕</text>
+      <text class="error-heading">SENSOR DISCONNECTED</text>
+      <text class="error-detail">{{errorText}}</text>
+    </view>
   </view>
-  <text class="hint">Swipe → DBG · voice “stop” · 1-tap Back exits · 2-finger blanks &amp; aborts</text>
-  <view class="rule"></view>
-  <view class="pacer">
-    <text class="pacer-label">{{pacerLabel}}</text>
+
+  <!-- Band 3: HR reading + freshness — 32px -->
+  <view class="hr-band">
+    <text class="hr-value">{{hrText}}</text>
+    <text class="hr-unit">bpm</text>
+    <view class="flex-spacer"></view>
+    <text class="hr-freshness">{{hrFreshness}}</text>
+  </view>
+
+  <!-- Band 4: RMSSD + trend — 24px -->
+  <view class="rmssd-band">
+    <text class="rmssd-label">RMSSD</text>
+    <text class="rmssd-value">{{rmssdText}}</text>
+    <text class="rmssd-unit">ms</text>
+    <view class="flex-spacer"></view>
+    <text class="trend">{{trendText}}</text>
+  </view>
+
+  <!-- Band 5: rate + timing — 20px -->
+  <view class="rate-band">
+    <text class="rate">{{rateText}}</text>
+    <view class="flex-spacer"></view>
     <text class="timing">{{timingText}}</text>
-    <text class="rate">rate {{rateText}}</text>
   </view>
-  <text class="phase">{{leftText}}</text>
-  <text class="adapt">{{adaptText}}</text>
-  <text wx:if="{{debugVisible}}" class="debug">{{debugText}}</text>
-  <view class="controls">
-    <view class="chip" bindtap="slower"><text class="chip-text">slower</text></view>
-    <view class="chip" bindtap="faster"><text class="chip-text">faster</text></view>
-    <view class="chip" bindtap="endSession"><text class="chip-text">stop</text></view>
+
+  <!-- Band 6: flex gap — 36px -->
+  <view class="flex-gap"></view>
+
+  <!-- Band 7: primary button — 44px -->
+  <view class="cta-row">
+    <view class="cta" bindtap="_handleEnter">
+      <text class="cta-text">{{buttonLabel}}</text>
+    </view>
+  </view>
+
+  <!-- Band 8: status line — 24px -->
+  <view class="status-band">
+    <text class="status-glyph">{{statusGlyph}}</text>
+    <text class="status-label">{{statusLabel}}</text>
+    <text ink:if="{{showDemo}}" class="demo-tag">DEMO</text>
+    <view class="flex-spacer"></view>
+    <text ink:if="{{stopArmed}}" class="stop-hint">{{stopHint}}</text>
+  </view>
+
+  <!-- Developer overlay (modal, hidden) -->
+  <view ink:if="{{devOverlay}}" class="dev-overlay">
+    <text class="dev-text">{{devText}}</text>
+    <text class="dev-hint">Swipe toggles · Backspace closes</text>
   </view>
 </page>
 
 <style>
-.page {
+.page-root {
   width: 480px;
   height: 352px;
   padding: 12px 16px;
   box-sizing: border-box;
-  background: #000;
+  background-color: #000000;
   color: #40ff5e;
-}
-.metrics {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: baseline;
-}
-.hr {
-  font-size: 24px;
-  font-weight: 600;
-}
-.rmssd {
-  font-size: 15px;
-  color: rgba(64, 255, 94, 0.6);
-}
-.meta-row {
-  margin-top: 4px;
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-}
-.mode {
-  font-size: 11px;
-  color: rgba(64, 255, 94, 0.45);
-}
-.hint {
-  margin-top: 4px;
-  font-size: 10px;
-  color: rgba(64, 255, 94, 0.4);
-}
-.rule {
-  margin-top: 6px;
-  height: 1px;
-  background: rgba(64, 255, 94, 0.24);
-}
-.pacer {
-  margin-top: 20px;
-  align-items: center;
   display: flex;
   flex-direction: column;
+  align-items: center;
 }
-.pacer-label {
-  font-size: 32px;
-  font-weight: 600;
-  letter-spacing: 2px;
-}
-.timing {
-  margin-top: 10px;
-  font-size: 15px;
-  color: rgba(64, 255, 94, 0.6);
-}
-.rate {
-  margin-top: 4px;
-  font-size: 13px;
-  color: rgba(64, 255, 94, 0.6);
-}
-.phase {
-  margin-top: 16px;
-  font-size: 13px;
-  color: rgba(64, 255, 94, 0.6);
-}
-.adapt {
-  margin-top: 4px;
-  font-size: 11px;
-  color: rgba(64, 255, 94, 0.4);
-}
-.debug {
-  margin-top: 6px;
-  font-size: 9px;
-  line-height: 1.3;
-  color: rgba(64, 255, 94, 0.55);
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 90px;
-  overflow-y: auto;
-}
-.controls {
-  margin-top: 12px;
+
+/* Band 1: phase + countdown — 28px */
+.phase-band {
+  height: 28px;
+  width: 100%;
   display: flex;
   flex-direction: row;
-  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
 }
-.chip {
-  padding: 6px 10px;
-  border: 1px solid rgba(64, 255, 94, 0.4);
-  border-radius: 4px;
+.phase-label {
+  font-size: 16px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.72);
 }
-.chip.tiny {
-  padding: 2px 8px;
+.countdown {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
 }
-.chip-text {
+
+/* Band 2: breathing ring / error — 120px */
+.ring-band {
+  height: 120px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.breath-canvas {
+  width: 120px;
+  height: 120px;
+}
+.error-display {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.error-glyph {
+  font-size: 22px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.72);
+}
+.error-heading {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.72);
+}
+.error-detail {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+}
+
+/* Band 3: HR reading + freshness — 32px */
+.hr-band {
+  height: 32px;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+}
+.hr-value {
+  font-size: 22px;
+  font-weight: 500;
+  font-family: monospace;
+  color: #40ff5e;
+}
+.hr-unit {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.72);
+}
+.hr-freshness {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+}
+
+/* Band 4: RMSSD + trend — 24px */
+.rmssd-band {
+  height: 24px;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+}
+.rmssd-label {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+}
+.rmssd-value {
+  margin-left: 4px;
   font-size: 13px;
+  font-weight: 500;
+  font-family: monospace;
+  color: rgba(64,255,94,0.72);
+}
+.rmssd-unit {
+  margin-left: 2px;
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+}
+.trend {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.72);
+}
+
+/* Band 5: rate + timing — 20px */
+.rate-band {
+  height: 20px;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.rate {
+  font-size: 11px;
+  font-weight: 400;
+  font-family: monospace;
+  color: rgba(64,255,94,0.72);
+}
+.timing {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+}
+
+/* Shared flex spacer for split rows */
+.flex-spacer {
+  flex: 1 1 auto;
+}
+
+/* Band 6: flex gap — 36px */
+.flex-gap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Band 7: primary button — 44px */
+.cta-row {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cta {
+  padding: 0 24px;
+  height: 32px;
+  border: 2px solid #40ff5e;
+  border-radius: 4px;
+  background-color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cta-text {
+  font-size: 11px;
+  font-weight: 500;
+  color: #40ff5e;
+}
+
+/* Band 8: status line — 24px */
+.status-band {
+  height: 24px;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.status-glyph {
+  font-size: 10px;
+  color: rgba(64,255,94,0.72);
+}
+.status-label {
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.72);
+}
+.demo-tag {
+  margin-left: 6px;
+  font-size: 9px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.48);
+}
+.stop-hint {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.72);
+}
+
+/* Developer overlay — modal */
+.dev-overlay {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background-color: rgba(0,0,0,0.92);
+  border: 1px solid rgba(64,255,94,0.24);
+  padding: 8px 16px;
+  box-sizing: border-box;
+}
+.dev-text {
+  font-size: 9px;
+  line-height: 1.3;
+  color: rgba(64,255,94,0.55);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dev-hint {
+  margin-top: 4px;
+  font-size: 9px;
+  color: rgba(64,255,94,0.24);
 }
 </style>

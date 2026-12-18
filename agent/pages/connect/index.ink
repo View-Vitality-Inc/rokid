@@ -1,339 +1,945 @@
 <script def>
 {
-  "navigationBarTitleText": "Sensor",
-  "description": "Choose demo signal or Polar H10. Simulator has no Bluetooth — use demo. Temple: swipe cycles focus demo|pair|dbg; Enter activates."
+  "navigationBarTitleText": "Connect Sensor",
+  "description": "Prepare and pair Polar H10 chest strap. Enter pairs / begins. Dev mode: ArrowDown x3."
 }
 </script>
 
 <script setup>
-import { DISCLAIMER, BLUETOOTH_PERMISSION_STATUS } from '../../lib/constants.js';
+import {
+  DISCLAIMER,
+  BOX_PROTOCOLS,
+  DEFAULT_BOX_PROTOCOL_ID,
+  DEFAULT_ROUNDS,
+  MIN_ROUNDS,
+  MAX_ROUNDS,
+  BASELINE_MS,
+  COOLDOWN_MS
+} from '../../lib/constants.js';
 import { createPlatform } from '../../adapters/platform.js';
 import {
   collectBleDiagnostics,
-  cycleConnectFocus,
-  extractKeyCode,
-  formatBleDiagLines,
-  isTempleSwipeCode,
-  templeSwipeDelta,
-  TEMPLE_SWIPE_DEBOUNCE_MS
+  formatBleDiagLines
 } from '../../lib/hardware-debug.js';
 
-const SCENARIO_BLURBS = {
-  responder: 'RSA grows near 6/min — best midpoint demo',
-  'non-responder': 'Flat HRV → pacer should slow',
-  noisy: 'Ectopics / noise stress test',
-  disconnect: 'Contact loss then early summary'
+const STATUS_MAP = {
+  idle:      { glyph: '\u25CB', label: 'Awaiting connection',         luminance: '48' },
+  searching: { glyph: '\u25CC', label: 'Searching for Polar H10',      luminance: '72' },
+  connected: { glyph: '\u25CF', label: 'Connected',                    luminance: '72' },
+  error:     { glyph: '\u25CB', label: 'Signal lost \u2014 Retry',     luminance: '72' }
 };
 
-const FOCUS_HINT = {
-  demo: 'Focus: DEMO — Enter starts demo',
-  pair: 'Focus: PAIR — Enter pairs H10',
-  dbg: 'Focus: DBG — Enter toggles/refresh DBG'
+const BUTTON_MAP = {
+  idle:      'PAIR SENSOR',
+  searching: 'PAIR SENSOR',
+  connected: 'BEGIN BREATHING',
+  error:     'RETRY'
 };
+
+const PAIR_TIMEOUT_MS = 15000;
+const PHANTOM_WINDOW_MS = 800;
+const ALIAS_DEDUPE_MS = 1200;
+const ENTER_DEBOUNCE_MS = 400;
+
+function defaultProtocolIdx() {
+  const i = BOX_PROTOCOLS.findIndex(function (p) { return p.id === DEFAULT_BOX_PROTOCOL_ID; });
+  return i >= 0 ? i : 0;
+}
+
+function formatEstimate(rounds, cycleS) {
+  var totalS = Math.round((BASELINE_MS + rounds * cycleS * 1000 + COOLDOWN_MS) / 1000);
+  var m = Math.floor(totalS / 60);
+  var s = totalS % 60;
+  return '\u2248 ' + String(m) + ':' + String(s).padStart(2, '0') + ' total';
+}
 
 export default {
   data: {
-    status: 'idle',
-    statusLabel: 'Idle',
-    bleNote: 'Wireless path: Package → Hi Rokid → Update glasses resource.',
-    debugVisible: true,
-    debugText: 'Refreshing BLE diagnostics…',
-    disclaimer: DISCLAIMER,
+    heading: 'Connect Your Sensor',
+    subheading: 'Polar H10 Heart Rate Sensor',
+    step1Label: '01',
+    step1Title: 'MOISTEN',
+    step1Text: 'Wet the electrode areas inside the strap.',
+    step2Label: '02',
+    step2Title: 'FASTEN',
+    step2Text: 'Secure the strap snugly below your chest.',
+    step3Label: '03',
+    step3Title: 'POSITION',
+    step3Text: 'Center the sensor with the Polar logo upright.',
+    fitNote: 'Firm skin contact without restricting breathing.',
+    connState: 'idle',
+    hrText: '',
+    statusGlyph: STATUS_MAP.idle.glyph,
+    statusLabel: STATUS_MAP.idle.label,
+    buttonLabel: BUTTON_MAP.idle,
+    buttonDisabled: false,
+    illustrationDim: false,
+    showCanvas: true,
+    showHr: false,
+    devOverlay: false,
+    devText: '',
     scenario: 'responder',
-    scenarioBlurb: SCENARIO_BLURBS.responder,
-    scenarios: ['responder', 'non-responder', 'noisy', 'disconnect'],
-    focus: 'demo',
-    focusHint: FOCUS_HINT.demo,
-    demoClass: 'btn primary focused',
-    pairClass: 'btn',
-    dbgClass: 'link'
+    disclaimer: DISCLAIMER,
+    // Protocol / rounds selection state
+    selectPhase: 'none',
+    protocols: BOX_PROTOCOLS,
+    protocolIdx: defaultProtocolIdx(),
+    selectedProtocolId: '',
+    selectedProtocolCycleS: 0,
+    rounds: DEFAULT_ROUNDS,
+    roundsEstimate: '',
+    roundsBoundary: '',
+    selectHint: ''
   },
+
   onLoad() {
     const app = getApp();
-    if (app?.globalData?.mockScenario) {
-      const scenario = app.globalData.mockScenario;
-      this.setData({
-        scenario,
-        scenarioBlurb: SCENARIO_BLURBS[scenario] || ''
-      });
+    if (app && app.globalData) {
+      app.globalData.sourceMode = 'mock';
     }
-    this._setFocus('demo');
-    this.refreshDebug();
+    this._selectArmedAt = Date.now();
   },
-  _setFocus(focus) {
-    const f = focus || 'demo';
+
+  onReady() {
+    this._drawSensorIllustration();
+  },
+
+  onShow() {
+    this._selectArmedAt = Date.now();
+  },
+
+  _drawSensorIllustration() {
+    const ctx = wx.createCanvasContext('sensorCanvas');
+    if (!ctx) return;
+    const w = 120;
+    const h = 80;
+    const cx = w / 2;
+    const stroke = 'rgba(64,255,94,0.48)';
+    const accent = 'rgba(64,255,94,0.72)';
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = stroke;
+
+    // --- Torso outline (simplified front-facing silhouette) ---
+    ctx.beginPath();
+    ctx.moveTo(36, 12);
+    ctx.quadraticCurveTo(42, 8, 52, 8);
+    ctx.quadraticCurveTo(62, 8, 68, 12);
+    ctx.lineTo(66, 52);
+    ctx.quadraticCurveTo(63, 62, 60, 68);
+    ctx.lineTo(44, 68);
+    ctx.quadraticCurveTo(41, 62, 38, 52);
+    ctx.lineTo(36, 12);
+    ctx.stroke();
+
+    // --- Chest strap ---
+    ctx.strokeStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(34, 40);
+    ctx.lineTo(70, 40);
+    ctx.moveTo(34, 44);
+    ctx.lineTo(70, 44);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(34, 40);
+    ctx.lineTo(34, 44);
+    ctx.moveTo(70, 40);
+    ctx.lineTo(70, 44);
+    ctx.stroke();
+
+    // --- Sensor module ---
+    ctx.fillStyle = 'rgba(64,255,94,0.72)';
+    ctx.beginPath();
+    ctx.arc(cx, 42, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(64,255,94,0.48)';
+    ctx.beginPath();
+    ctx.arc(cx, 42, 3, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // --- Water droplets ---
+    ctx.strokeStyle = stroke;
+    this._drawDroplet(ctx, 40, 32);
+    this._drawDroplet(ctx, 64, 32);
+
+    ctx.beginPath();
+    ctx.moveTo(38, 42);
+    ctx.lineTo(42, 42);
+    ctx.moveTo(60, 42);
+    ctx.lineTo(64, 42);
+    ctx.stroke();
+  },
+
+  _drawDroplet(ctx, x, y) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - 3);
+    ctx.quadraticCurveTo(x + 3, y, x, y + 3);
+    ctx.quadraticCurveTo(x - 3, y, x, y - 3);
+    ctx.stroke();
+  },
+
+  _setConnState(state) {
+    const s = STATUS_MAP[state] || STATUS_MAP.idle;
+    const isSearching = state === 'searching';
+    var patch = {
+      connState: state,
+      statusGlyph: s.glyph,
+      statusLabel: s.label,
+      buttonLabel: BUTTON_MAP[state] || 'PAIR SENSOR',
+      buttonDisabled: isSearching,
+      illustrationDim: isSearching,
+      showCanvas: state !== 'connected',
+      showHr: false
+    };
+    // On connected → enter protocol selection phase
+    if (state === 'connected') {
+      this._initProtocolPhase();
+      patch.selectPhase = 'protocol';
+      patch.selectHint = 'Swipe to choose \u00B7 Click to select \u00B7 Double-click to exit';
+      patch.statusLabel = 'Connected';
+    } else {
+      patch.selectPhase = 'none';
+    }
+    this.setData(patch);
+  },
+
+  // --- Protocol / rounds selection ---
+
+  _initProtocolPhase() {
+    const idx = defaultProtocolIdx();
+    const proto = BOX_PROTOCOLS[idx];
+    const rounds = DEFAULT_ROUNDS;
+    this._selectArmedAt = Date.now();
+    this._lastAliasAt = 0;
     this.setData({
-      focus: f,
-      focusHint: FOCUS_HINT[f] || FOCUS_HINT.demo,
-      demoClass: f === 'demo' ? 'btn primary focused' : 'btn primary',
-      pairClass: f === 'pair' ? 'btn focused' : 'btn',
-      dbgClass: f === 'dbg' ? 'link focused' : 'link'
+      selectPhase: 'protocol',
+      protocolIdx: idx,
+      selectedProtocolId: proto.id,
+      selectedProtocolCycleS: proto.cycleS,
+      rounds: rounds,
+      roundsEstimate: formatEstimate(rounds, proto.cycleS),
+      roundsBoundary: '',
+      selectHint: 'Swipe to choose \u00B7 Click to select \u00B7 Double-click to exit',
+      heading: 'Select Protocol',
+      subheading: 'Box Breathing Cadence',
+      showCanvas: false,
+      showHr: false
     });
   },
-  async refreshDebug() {
-    try {
-      const platform = createPlatform();
-      const diag = await collectBleDiagnostics({
-        bleAdapter: platform.bluetooth,
-        permissionStatus: BLUETOOTH_PERMISSION_STATUS
-      });
-      const lines = formatBleDiagLines(diag);
-      const report = platform.report();
-      this.setData({
-        debugText: lines.join('\n'),
-        bleNote:
-          'Platform speech=' +
-          report.speech +
-          ' · tts=' +
-          report.tts +
-          ' · Swipe focus · Enter activates. Permission: ' +
-          BLUETOOTH_PERMISSION_STATUS
-      });
-    } catch (err) {
-      this.setData({
-        debugText: 'diag failed: ' + String(err?.message || err),
-        bleNote: 'Diagnostics failed — demo signal still available.'
-      });
-    }
+
+  _enterRoundsPhase() {
+    this._selectArmedAt = Date.now();
+    const proto = BOX_PROTOCOLS[this.data.protocolIdx];
+    const rounds = this.data.rounds;
+    this.setData({
+      selectPhase: 'rounds',
+      selectedProtocolId: proto.id,
+      selectedProtocolCycleS: proto.cycleS,
+      roundsEstimate: formatEstimate(rounds, proto.cycleS),
+      roundsBoundary: '',
+      selectHint: 'Swipe to adjust \u00B7 Click to begin \u00B7 Double-click back',
+      heading: 'Rounds',
+      subheading: proto.id + ' \u00B7 ' + proto.cycleS + 's per round'
+    });
   },
-  toggleDebug() {
-    if (this.data.debugVisible) {
-      this.setData({ debugVisible: false });
+
+  _backToProtocolPhase() {
+    this._selectArmedAt = Date.now();
+    this.setData({
+      selectPhase: 'protocol',
+      roundsBoundary: '',
+      selectHint: 'Swipe to choose \u00B7 Click to select \u00B7 Double-click to exit',
+      heading: 'Select Protocol',
+      subheading: 'Box Breathing Cadence'
+    });
+  },
+
+  _moveProtocol(delta) {
+    var cur = this.data.protocolIdx;
+    var next = cur + delta;
+    if (next < 0) next = 0;
+    if (next > BOX_PROTOCOLS.length - 1) next = BOX_PROTOCOLS.length - 1;
+    if (next === cur) return;
+    var proto = BOX_PROTOCOLS[next];
+    this.setData({
+      protocolIdx: next,
+      selectedProtocolId: proto.id,
+      selectedProtocolCycleS: proto.cycleS,
+      roundsEstimate: formatEstimate(this.data.rounds, proto.cycleS)
+    });
+  },
+
+  _adjustRounds(delta) {
+    var cur = this.data.rounds;
+    var next = cur + delta;
+    var boundary = '';
+    if (next < MIN_ROUNDS) {
+      next = MIN_ROUNDS;
+      boundary = 'min';
+    } else if (next > MAX_ROUNDS) {
+      next = MAX_ROUNDS;
+      boundary = 'max';
+    }
+    if (next === cur) {
+      // Clamped — show boundary hint if at edge
+      if ((delta < 0 && cur === MIN_ROUNDS) || (delta > 0 && cur === MAX_ROUNDS)) {
+        this.setData({ roundsBoundary: boundary });
+        var self = this;
+        if (this._boundaryTimer) clearTimeout(this._boundaryTimer);
+        this._boundaryTimer = setTimeout(function () {
+          self.setData({ roundsBoundary: '' });
+        }, 1200);
+      }
       return;
     }
-    this.setData({ debugVisible: true });
-    this.refreshDebug();
+    this.setData({
+      rounds: next,
+      roundsEstimate: formatEstimate(next, this.data.selectedProtocolCycleS),
+      roundsBoundary: ''
+    });
   },
-  activateFocus() {
-    const f = this.data.focus || 'demo';
-    if (f === 'pair') this.pairSensor();
-    else if (f === 'dbg') this.toggleDebug();
-    else this.useDemo();
+
+  _confirmProtocol() {
+    this._enterRoundsPhase();
   },
-  useDemo() {
-    const app = getApp();
-    if (app?.globalData) {
-      app.globalData.sourceMode = 'mock';
-      app.globalData.mockScenario = this.data.scenario;
+
+  _confirmRounds() {
+    this.beginBreathing();
+  },
+
+  _selectProtocolRow(idx) {
+    // bindtap from simulator
+    if (idx < 0 || idx >= BOX_PROTOCOLS.length) return;
+    if (this.data.selectPhase !== 'protocol') return;
+    if (idx === this.data.protocolIdx) {
+      this._confirmProtocol();
+      return;
     }
-    this.setData({ status: 'connected', statusLabel: 'Connected (demo)' });
-    wx.navigateTo({ url: '/pages/session/index?mode=mock' });
+    var proto = BOX_PROTOCOLS[idx];
+    this.setData({
+      protocolIdx: idx,
+      selectedProtocolId: proto.id,
+      selectedProtocolCycleS: proto.cycleS,
+      roundsEstimate: formatEstimate(this.data.rounds, proto.cycleS)
+    });
   },
-  /**
-   * requestDevice MUST run here under temple Enter (user gesture).
-   * Session must not call the picker — that caused reconnect#5 + QuickJS unknown.
-   */
+
+  // --- Pair / begin ---
+
+  _activatePrimary() {
+    const state = this.data.connState;
+    if (state === 'connected') {
+      // Already connected — if in protocol phase, Enter confirms protocol
+      if (this.data.selectPhase === 'protocol') {
+        this._confirmProtocol();
+      } else if (this.data.selectPhase === 'rounds') {
+        this._confirmRounds();
+      } else {
+        this._initProtocolPhase();
+      }
+    } else if (state === 'idle' || state === 'error') {
+      this.pairSensor();
+    }
+  },
+
   async pairSensor() {
+    if (this.data.connState === 'searching') return;
     const platform = createPlatform();
     const app = getApp();
+
     if (!platform.bluetooth.available()) {
-      if (app?.globalData) {
-        app.globalData.sourceMode = 'mock';
-        app.globalData.bleDevice = null;
-      }
-      this.setData({
-        status: 'error',
-        statusLabel: 'BLE unavailable here',
-        bleNote:
-          'Use demo signal (Simulator / no navigator.bluetooth). Live H10 needs glasses + firmware ≥4.0.4. Permission: ' +
-          BLUETOOTH_PERMISSION_STATUS
-      });
-      this.refreshDebug();
+      this._setConnState('error');
+      this.setData({ statusLabel: 'Bluetooth unavailable \u2014 use device' });
       return;
     }
-    this.setData({ status: 'connecting', statusLabel: 'Pick H10…' });
+
+    this._setConnState('searching');
+
+    let timeoutId = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error('PAIR_TIMEOUT'));
+      }, PAIR_TIMEOUT_MS);
+    });
+
     try {
-      const device = await platform.bluetooth.requestDevice();
-      if (app?.globalData) {
+      const device = await Promise.race([
+        platform.bluetooth.requestDevice(),
+        timeoutPromise
+      ]);
+      if (timeoutId) clearTimeout(timeoutId);
+
+      if (app && app.globalData) {
         app.globalData.sourceMode = 'ble';
         app.globalData.bleDevice = device;
       }
-      this.setData({ status: 'connecting', statusLabel: 'Connecting (H10)…' });
-      wx.navigateTo({ url: '/pages/session/index?mode=ble' });
+      this._setConnState('connected');
     } catch (err) {
-      if (app?.globalData) app.globalData.bleDevice = null;
-      this.setData({
-        status: 'error',
-        statusLabel: 'Pair failed',
-        bleNote:
-          'requestDevice: ' +
-          String(err?.message || err) +
-          ' — quit Polar app, wear moist H10, HUD bright; filter=Polar H10|0x180D (no MAC). Retry PAIR Enter'
-      });
-      this.refreshDebug();
+      if (timeoutId) clearTimeout(timeoutId);
+      const msg = String(err && err.message || err);
+      if (app && app.globalData) {
+        app.globalData.bleDevice = null;
+      }
+      this._setConnState('error');
+      if (msg === 'PAIR_TIMEOUT') {
+        this.setData({ statusLabel: 'Signal lost \u2014 Retry' });
+      }
     }
   },
+
+  beginBreathing() {
+    const app = getApp();
+    const proto = BOX_PROTOCOLS[this.data.protocolIdx];
+    const rounds = this.data.rounds;
+    if (app && app.globalData) {
+      app.globalData.sourceMode = app.globalData.bleDevice ? 'ble' : 'mock';
+    }
+    var url = '/pages/session/index?mode=' + (app && app.globalData && app.globalData.bleDevice ? 'ble' : 'mock');
+    if (proto) {
+      url += '&protocol=' + proto.id + '&rounds=' + String(rounds);
+    }
+    wx.navigateTo({ url: url });
+  },
+
+  // --- Developer mode (hidden) ---
+
+  async _refreshDevText() {
+    try {
+      const platform = createPlatform();
+      const diag = await collectBleDiagnostics({
+        bleAdapter: platform.bluetooth
+      });
+      const lines = formatBleDiagLines(diag);
+      this.setData({ devText: lines.join('\n') });
+    } catch (err) {
+      this.setData({ devText: 'diag failed: ' + String(err && err.message || err) });
+    }
+  },
+
+  toggleDevMode() {
+    if (this.data.devOverlay) {
+      this.setData({ devOverlay: false });
+      return;
+    }
+    this.setData({ devOverlay: true });
+    this._refreshDevText();
+  },
+
+  useDemo() {
+    const app = getApp();
+    if (app && app.globalData) {
+      app.globalData.sourceMode = 'mock';
+      app.globalData.mockScenario = this.data.scenario;
+    }
+    wx.navigateTo({ url: '/pages/session/index?mode=mock' });
+  },
+
   cycleScenario() {
-    const list = this.data.scenarios;
-    const i = list.indexOf(this.data.scenario);
-    const next = list[(i + 1) % list.length];
-    this.setData({
-      scenario: next,
-      scenarioBlurb: SCENARIO_BLURBS[next] || ''
-    });
+    const scenarios = ['responder', 'non-responder', 'noisy', 'disconnect'];
+    const i = scenarios.indexOf(this.data.scenario);
+    const next = scenarios[(i + 1) % scenarios.length];
+    this.setData({ scenario: next });
   },
-  backHome() {
-    wx.navigateBack({ delta: 1 });
-  },
+
+  // --- Lifecycle / input ---
+
   onVoiceWakeup(event) {
     try {
-      event?.preventDefault?.();
-    } catch {
+      event && event.preventDefault && event.preventDefault();
+    } catch (e) {
       /* ignore */
     }
-    this.activateFocus();
+    this._activatePrimary();
   },
-  /**
-   * Swipe cycles focus demo|pair|dbg (replaces swipe-only DBG toggle on Connect).
-   * Enter activates focused action. Never GlobalHook / Backspace.
-   * Session page still uses swipe-only DBG toggle.
-   */
+
+  _isPhantom() {
+    if (!this._selectArmedAt) return false;
+    return Date.now() - this._selectArmedAt < PHANTOM_WINDOW_MS;
+  },
+
+  _isAliasDupes(now) {
+    if (this._lastAliasAt && now - this._lastAliasAt < ALIAS_DEDUPE_MS) return true;
+    this._lastAliasAt = now;
+    return false;
+  },
+
   onKeyUp(event) {
-    const code = extractKeyCode(event);
-    if (code === 'Backspace' || code === 'GlobalHook') return;
-    if (isTempleSwipeCode(code)) {
-      const now = Date.now();
-      if (this._lastSwipeAt && now - this._lastSwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
-        try {
-          event?.preventDefault?.();
-        } catch {
-          /* ignore */
+    const code = String(
+      (event && event.code) || (event && event.key) ||
+      (event && event.detail && event.detail.code) || ''
+    );
+
+    // Dev overlay open: intercept Arrow keys, Backspace closes
+    if (this.data.devOverlay) {
+      if (code === 'Backspace') {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        this.setData({ devOverlay: false });
+        return;
+      }
+      if (code === 'ArrowUp' || code === 'ArrowDown' ||
+          code === 'ArrowLeft' || code === 'ArrowRight') {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        return;
+      }
+      if (code === 'Enter' || code === 'enter') return;
+      return;
+    }
+
+    if (code === 'GlobalHook') return;
+
+    // --- Protocol / rounds selection phases ---
+    var phase = this.data.selectPhase;
+    if (phase === 'protocol' || phase === 'rounds') {
+      if (this._isPhantom()) return;
+
+      if (code === 'Backspace') {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        if (phase === 'rounds') {
+          this._backToProtocolPhase();
+        } else {
+          // Protocol phase → abandon setup, go back to home
+          wx.navigateBack();
         }
         return;
       }
-      this._lastSwipeAt = now;
-      try {
-        event?.preventDefault?.();
-      } catch {
-        /* ignore */
+
+      // Direction keys with alias dedupe
+      var isUp = code === 'ArrowUp' || code === 'ArrowLeft';
+      var isDown = code === 'ArrowDown' || code === 'ArrowRight';
+      if (isUp || isDown) {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        var now = Date.now();
+        if (this._isAliasDupes(now)) return;
+        if (phase === 'protocol') {
+          // ArrowUp = previous protocol, ArrowDown = next protocol
+          this._moveProtocol(isUp ? -1 : 1);
+        } else {
+          // ArrowUp = increase rounds, ArrowDown = decrease rounds
+          this._adjustRounds(isUp ? 1 : -1);
+        }
+        return;
       }
-      const delta = templeSwipeDelta(code) || 1;
-      this._setFocus(cycleConnectFocus(this.data.focus || 'demo', delta));
+
+      if (code === 'Enter' || code === 'enter') {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        var enterNow = Date.now();
+        if (this._lastEnterAt && enterNow - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
+        this._lastEnterAt = enterNow;
+        if (phase === 'protocol') {
+          this._confirmProtocol();
+        } else {
+          this._confirmRounds();
+        }
+        return;
+      }
+
       return;
     }
+
+    // --- Pair / idle / error phases (existing logic) ---
+    if (code === 'Backspace') return;
+
+    // ArrowDown x3 within 1.2s opens dev mode (only in idle)
+    if (code === 'ArrowDown' || code === 'ArrowRight') {
+      const now = Date.now();
+      if (!this._devTapAt || now - this._devTapAt > 1200) {
+        this._devTapCount = 1;
+      } else {
+        this._devTapCount = (this._devTapCount || 0) + 1;
+      }
+      this._devTapAt = now;
+      if (this._devTapCount >= 3 && this.data.connState === 'idle') {
+        this._devTapCount = 0;
+        this.toggleDevMode();
+      }
+      return;
+    }
+
+    if (code === 'ArrowUp' || code === 'ArrowLeft') {
+      return;
+    }
+
     if (code === 'Enter' || code === 'enter') {
       const now = Date.now();
-      if (this._lastEnterAt && now - this._lastEnterAt < 400) return;
+      if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
       this._lastEnterAt = now;
-      this.activateFocus();
+      this._activatePrimary();
     }
   }
 };
 </script>
 
-<page class="page">
-  <text class="heading">SENSOR</text>
-  <text class="status">● {{statusLabel}}</text>
-  <text class="meta">Polar H10 · Heart Rate Service 0x180D</text>
-  <text class="meta">Demo: {{scenario}}</text>
-  <text class="blurb">{{scenarioBlurb}}</text>
-  <view class="row">
-    <view class="{{demoClass}}" bindtap="useDemo"><text class="btn-text">Use demo signal</text></view>
-    <view class="{{pairClass}}" bindtap="pairSensor"><text class="btn-text">Pair sensor</text></view>
+<page class="page-root">
+  <!-- Band 1: heading — 30px -->
+  <view class="heading-band">
+    <text class="heading">{{heading}}</text>
   </view>
-  <view class="row secondary">
-    <view class="link" bindtap="cycleScenario"><text class="link-text">Cycle demo scenario</text></view>
-    <view class="{{dbgClass}}" bindtap="toggleDebug"><text class="link-text">DBG</text></view>
+
+  <!-- Band 2: subheading — 22px -->
+  <view class="subheading-band">
+    <text class="subheading">{{subheading}}</text>
   </view>
-  <text class="hint">{{focusHint}}</text>
-  <text class="hint muted">Swipe cycle DEMO→PAIR→DBG · Enter activates · Double-tap Back exits</text>
-  <text wx:if="{{debugVisible}}" class="debug">{{debugText}}</text>
-  <text class="note">{{bleNote}}</text>
-  <text class="disclaimer">{{disclaimer}}</text>
+
+  <!-- Band 3: illustration canvas / HR reading — 84px
+       (pair/idle/searching states only; hidden during selection phases) -->
+  <view class="illustration-band" ink:if="{{selectPhase === 'none'}}">
+    <canvas ink:if="{{showCanvas}}" id="sensorCanvas" class="sensor-canvas" width="120" height="80"></canvas>
+    <view ink:if="{{illustrationDim}}" class="canvas-dim"></view>
+    <view ink:if="{{showHr}}" class="hr-display">
+      <text class="hr-value">{{hrText}}</text>
+      <text class="hr-unit">bpm</text>
+    </view>
+  </view>
+
+  <!-- ===== Protocol selection phase ===== -->
+  <!-- Replaces bands 3-8 when selectPhase === 'protocol' -->
+  <view class="protocol-band" ink:if="{{selectPhase === 'protocol'}}">
+    <view class="protocol-list">
+      <view ink:for="{{protocols}}" ink:key="id" class="proto-row" bindtap="_selectProtocolRow" data-index="{{index}}">
+        <view class="proto-marker">
+          <view ink:if="{{protocolIdx === index}}" class="proto-marker-active"></view>
+        </view>
+        <text class="proto-label {{protocolIdx === index ? 'proto-label-active' : ''}}">{{item.label}}</text>
+        <view class="proto-spacer"></view>
+        <text class="proto-cycle">{{item.cycleS}}s / round</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- ===== Rounds adjustment phase ===== -->
+  <!-- Replaces bands 3-8 when selectPhase === 'rounds' -->
+  <view class="rounds-band" ink:if="{{selectPhase === 'rounds'}}">
+    <view class="rounds-display">
+      <text class="rounds-value">{{rounds}}</text>
+      <text class="rounds-unit">rounds</text>
+    </view>
+    <text class="rounds-estimate">{{roundsEstimate}}</text>
+    <text ink:if="{{roundsBoundary}}" class="rounds-boundary">{{roundsBoundary}}</text>
+  </view>
+
+  <!-- Band: flex gap (negative space) -->
+  <view class="flex-gap"></view>
+
+  <!-- Band: CTA button (pair/idle/error states only) -->
+  <view class="cta-row" ink:if="{{selectPhase === 'none'}}">
+    <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}}" bindtap="_activatePrimary">
+      <text class="cta-text">{{buttonLabel}}</text>
+    </view>
+  </view>
+
+  <!-- Band: hint line (selection phases) -->
+  <view class="hint-row" ink:if="{{selectPhase !== 'none'}}">
+    <text class="hint-text">{{selectHint}}</text>
+  </view>
+
+  <!-- Band: connection status — 24px (always visible) -->
+  <view class="status-row">
+    <text class="status-glyph">{{statusGlyph}}</text>
+    <text class="status-label">{{statusLabel}}</text>
+  </view>
+
+  <!-- Developer overlay (modal, hidden) -->
+  <view ink:if="{{devOverlay}}" class="dev-overlay">
+    <text class="dev-text">{{devText}}</text>
+    <view class="dev-buttons">
+      <view class="dev-btn" bindtap="useDemo"><text class="dev-btn-text">Demo signal</text></view>
+      <view class="dev-btn" bindtap="cycleScenario"><text class="dev-btn-text">Cycle: {{scenario}}</text></view>
+    </view>
+    <text class="dev-hint">Backspace closes</text>
+  </view>
 </page>
 
 <style>
-.page {
+.page-root {
   width: 480px;
-  min-height: 200px;
-  max-height: 352px;
+  height: 352px;
   padding: 12px 16px;
   box-sizing: border-box;
-  background: #000;
+  background-color: #000000;
   color: #40ff5e;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Band 1: heading — 30px */
+.heading-band {
+  height: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
 }
 .heading {
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 22px;
+  font-weight: 500;
+  color: #40ff5e;
 }
-.status {
-  margin-top: 10px;
-  font-size: 15px;
+
+/* Band 2: subheading — 22px */
+.subheading-band {
+  height: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
 }
-.meta {
-  margin-top: 6px;
-  font-size: 13px;
-  color: rgba(64, 255, 94, 0.6);
+.subheading {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.72);
 }
-.blurb {
-  margin-top: 4px;
-  font-size: 11px;
-  color: rgba(64, 255, 94, 0.4);
+
+/* Band 3: illustration / HR — 84px (pair states only) */
+.illustration-band {
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 100%;
 }
-.row {
-  margin-top: 18px;
+.sensor-canvas {
+  width: 120px;
+  height: 84px;
+}
+.canvas-dim {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  margin-left: -60px;
+  width: 120px;
+  height: 84px;
+  background-color: rgba(0,0,0,0.76);
+}
+.hr-display {
   display: flex;
   flex-direction: row;
-  gap: 12px;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
 }
-.row.secondary {
-  margin-top: 10px;
-  justify-content: space-between;
+.hr-value {
+  font-size: 22px;
+  font-weight: 500;
+  font-family: monospace;
+  color: #40ff5e;
 }
-.btn {
-  padding: 8px 12px;
-  border: 1px solid rgba(64, 255, 94, 0.4);
-  border-radius: 6px;
-}
-.btn.primary {
-  border-color: rgba(64, 255, 94, 0.8);
-}
-.btn.focused,
-.link.focused {
-  border-color: #40ff5e;
-  background: rgba(64, 255, 94, 0.12);
-}
-.link {
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-}
-.btn-text {
-  font-size: 15px;
-}
-.link-text {
-  font-size: 13px;
-  color: rgba(64, 255, 94, 0.6);
-}
-.hint {
-  margin-top: 8px;
+.hr-unit {
   font-size: 11px;
-  color: rgba(64, 255, 94, 0.7);
+  font-weight: 400;
+  color: rgba(64,255,94,0.72);
 }
-.hint.muted {
+
+/* ===== Protocol selection ===== */
+/* Replaces bands 3-8: 132px list + flex gap + 24px hint + 24px status = 180+flex
+   Heading 30 + subheading 22 = 52; remaining = 328-52 = 276; list 132 + hint 24 + status 24 = 180; flex = 96 */
+.protocol-band {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.protocol-list {
+  height: 132px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.proto-row {
+  height: 36px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  padding: 0 12px;
+  background-color: rgba(0,0,0,0);
+}
+/* Selected treatment applied via inner marker + label brightness
+   (border stays transparent on all rows to avoid geometry shift) */
+.proto-marker {
+  width: 4px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.proto-marker-active {
+  width: 4px;
+  height: 20px;
+  background-color: #40ff5e;
+  border-radius: 2px;
+}
+.proto-label {
+  margin-left: 12px;
+  font-size: 16px;
+  font-weight: 500;
+  font-family: monospace;
+  color: rgba(64,255,94,0.48);
+}
+.proto-label-active {
+  font-size: 22px;
+  color: #40ff5e;
+}
+.proto-spacer {
+  flex: 1 1 auto;
+}
+.proto-cycle {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+}
+
+/* ===== Rounds adjustment ===== */
+.rounds-band {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.rounds-display {
+  height: 64px;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+}
+.rounds-value {
+  font-size: 22px;
+  font-weight: 500;
+  font-family: monospace;
+  color: #40ff5e;
+}
+.rounds-unit {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.72);
+}
+.rounds-estimate {
+  margin-top: 4px;
+  height: 20px;
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+}
+.rounds-boundary {
   margin-top: 2px;
-  color: rgba(64, 255, 94, 0.4);
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.72);
 }
-.debug {
-  margin-top: 8px;
+
+/* Band: flex gap */
+.flex-gap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Band: CTA button — 44px (pair states only) */
+.cta-row {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cta {
+  padding: 0 24px;
+  height: 32px;
+  border: 2px solid #40ff5e;
+  border-radius: 4px;
+  background-color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cta-text {
+  font-size: 11px;
+  font-weight: 500;
+  color: #40ff5e;
+}
+.cta.cta-disabled {
+  border-color: rgba(64,255,94,0.24);
+}
+.cta.cta-disabled .cta-text {
+  color: rgba(64,255,94,0.24);
+}
+
+/* Band: hint line — 24px (selection phases) */
+.hint-row {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hint-text {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.48);
+  text-align: center;
+}
+
+/* Band: connection status — 24px (always visible) */
+.status-row {
+  height: 24px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.status-glyph {
+  font-size: 10px;
+  color: rgba(64,255,94,0.72);
+}
+.status-label {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.72);
+}
+
+/* Developer overlay — modal */
+.dev-overlay {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background-color: rgba(0,0,0,0.92);
+  border: 1px solid rgba(64,255,94,0.48);
+  padding: 8px 16px;
+  box-sizing: border-box;
+}
+.dev-text {
   font-size: 9px;
   line-height: 1.3;
-  color: rgba(64, 255, 94, 0.55);
+  color: rgba(64,255,94,0.55);
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 110px;
-  overflow-y: auto;
 }
-.note {
-  margin-top: 10px;
-  font-size: 11px;
-  color: rgba(64, 255, 94, 0.4);
-  line-height: 1.35;
+.dev-buttons {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
 }
-.disclaimer {
-  margin-top: 8px;
-  font-size: 11px;
-  color: rgba(64, 255, 94, 0.4);
+.dev-btn {
+  padding: 4px 8px;
+  border: 1px solid rgba(64,255,94,0.24);
+  border-radius: 4px;
+}
+.dev-btn-text {
+  font-size: 10px;
+  color: rgba(64,255,94,0.48);
+}
+.dev-hint {
+  margin-top: 4px;
+  font-size: 9px;
+  color: rgba(64,255,94,0.24);
 }
 </style>

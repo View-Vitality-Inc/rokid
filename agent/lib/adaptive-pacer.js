@@ -173,6 +173,117 @@ export class AdaptivePacer {
 }
 
 /**
+ * Fixed-cadence box-breathing pacer with four phases:
+ * inhale → hold-in → exhale → hold-out.
+ *
+ * Unlike AdaptivePacer, the cadence does not change during the session —
+ * box breathing is a fixed ratio by design, so adapt() is a no-op.
+ * The phase field is a [0,1) position within one full cycle; the four
+ * segment boundaries are computed from the per-phase durations.
+ */
+export class BoxPacer {
+  /**
+   * @param {{
+   *   inhaleS: number,
+   *   holdInS: number,
+   *   exhaleS: number,
+   *   holdOutS: number,
+   * }} opts
+   */
+  constructor(opts) {
+    this.inhaleS = opts.inhaleS;
+    this.holdInS = opts.holdInS;
+    this.exhaleS = opts.exhaleS;
+    this.holdOutS = opts.holdOutS;
+
+    this.phase = 0;
+    this.lastReason = 'BOX';
+    this.log = [];
+  }
+
+  reset() {
+    this.phase = 0;
+    this.lastReason = 'BOX';
+    this.log = [];
+  }
+
+  /** Total cycle length in seconds. */
+  cycleSeconds() {
+    return this.inhaleS + this.holdInS + this.exhaleS + this.holdOutS;
+  }
+
+  inhaleSeconds() {
+    return this.inhaleS;
+  }
+
+  exhaleSeconds() {
+    return this.exhaleS;
+  }
+
+  /**
+   * Advance phase by dt seconds.
+   * @param {number} dtSec
+   */
+  tick(dtSec) {
+    if (!(dtSec > 0) || !Number.isFinite(dtSec)) {
+      return this.snapshot();
+    }
+    const period = this.cycleSeconds();
+    if (period <= 0) return this.snapshot();
+    this.phase = (this.phase + dtSec / period) % 1;
+    return this.snapshot();
+  }
+
+  snapshot() {
+    const cycle = this.cycleSeconds();
+    const b1 = this.inhaleS / cycle;
+    const b2 = b1 + this.holdInS / cycle;
+    const b3 = b2 + this.exhaleS / cycle;
+
+    const p = this.phase;
+    let label = 'HOLD';
+    let inhaling = false;
+    let holdingIn = false;
+    let exhaling = false;
+    let holdingOut = false;
+
+    if (p < b1) {
+      inhaling = true;
+      label = 'INHALE';
+    } else if (p < b2) {
+      holdingIn = true;
+      label = 'HOLD';
+    } else if (p < b3) {
+      exhaling = true;
+      label = 'EXHALE';
+    } else {
+      holdingOut = true;
+      label = 'HOLD';
+    }
+
+    return {
+      phase: this.phase,
+      rateBpm: 60 / cycle,
+      label,
+      inhaling,
+      holdingIn,
+      exhaling,
+      holdingOut,
+      inhaleS: this.inhaleS,
+      exhaleS: this.exhaleS,
+      holdInS: this.holdInS,
+      holdOutS: this.holdOutS,
+      lastReason: this.lastReason,
+    };
+  }
+
+  /** No-op: box breathing is fixed cadence. */
+  adapt() {
+    return { reason: 'BOX_FIXED' };
+  }
+}
+
+/**
  * @param {number} rate
  * @param {number} min
  * @param {number} max
