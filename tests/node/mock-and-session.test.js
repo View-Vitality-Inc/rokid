@@ -12,7 +12,11 @@ import {
   HistoryStore,
 } from '../../agent/lib/history-store.js';
 import { matchVoiceCommand } from '../../agent/adapters/speech-adapter.js';
-import { buildSummarySpeech } from '../../agent/adapters/tts-adapter.js';
+import {
+  buildSummarySpeech,
+  classifySessionOutcome,
+  protocolSpeechName,
+} from '../../agent/adapters/tts-adapter.js';
 
 describe('scenarios', () => {
   it('exposes four deterministic scenarios', () => {
@@ -183,5 +187,105 @@ describe('voice + TTS helpers', () => {
     });
     assert.match(text, /not a medical device/i);
     assert.match(text, /68/);
+  });
+
+  it('survives null endRateBpm (BoxPacer regression guard)', () => {
+    const text = buildSummarySpeech({
+      hrBefore: 74,
+      hrAfter: 68,
+      rmssdBefore: 28,
+      rmssdAfter: 41,
+      endRateBpm: null,
+      protocolId: '4-4-4-4',
+      rounds: 3,
+    });
+    assert.match(text, /box breathing/i);
+    assert.match(text, /not a medical device/i);
+    assert.doesNotMatch(text, /NaN/);
+  });
+
+  it('names box protocols and expected vs unexpected outcomes', () => {
+    assert.match(protocolSpeechName('4-4-4-4'), /four-second/i);
+    assert.equal(
+      classifySessionOutcome({
+        hrBefore: 78,
+        hrAfter: 70,
+        rmssdBefore: 25,
+        rmssdAfter: 38,
+      }),
+      'expected',
+    );
+    assert.equal(
+      classifySessionOutcome({
+        hrBefore: 70,
+        hrAfter: 78,
+        rmssdBefore: 40,
+        rmssdAfter: 28,
+      }),
+      'unexpected',
+    );
+
+    const expected = buildSummarySpeech({
+      hrBefore: 78,
+      hrAfter: 70,
+      rmssdBefore: 25,
+      rmssdAfter: 38,
+      endRateBpm: 3.75,
+      protocolId: '4-4-4-4',
+      rounds: 3,
+    });
+    assert.match(expected, /four-second box breathing/i);
+    assert.match(expected, /aiming for|calmer|regulated/i);
+    assert.match(expected, /guided box cadence/i);
+    assert.match(expected, /3\.8|3\.7/);
+
+    const unexpected = buildSummarySpeech({
+      hrBefore: 70,
+      hrAfter: 78,
+      rmssdBefore: 40,
+      rmssdAfter: 28,
+      endRateBpm: 5,
+      protocolId: '3-3-3-3',
+      rounds: 2,
+    });
+    assert.match(unexpected, /three-second box breathing/i);
+    assert.match(unexpected, /not always|another round|do not always/i);
+  });
+});
+
+describe('box protocol session summary fields', () => {
+  it('finishes with finite endRateBpm and protocolId for BoxPacer', async () => {
+    const clock = createClock(0);
+    const src = new MockHeartRateSource({
+      scenario: 'responder',
+      manual: true,
+      now: () => clock.now(),
+    });
+    const orch = new SessionOrchestrator({
+      source: src,
+      now: () => clock.now(),
+      baselineMs: 1000,
+      pacedMs: 2000,
+      cooldownMs: 500,
+      protocol: {
+        id: '4-4-4-4',
+        inhaleS: 4,
+        holdInS: 4,
+        exhaleS: 4,
+        holdOutS: 4,
+        rounds: 1,
+      },
+    });
+    await orch.start();
+    for (let i = 0; i < 20; i++) {
+      clock.advance(500);
+      orch.advance(500);
+    }
+    assert.equal(orch.phase, SessionPhase.SUMMARY);
+    assert.ok(Number.isFinite(orch.summary.endRateBpm));
+    assert.equal(orch.summary.protocolId, '4-4-4-4');
+    assert.equal(orch.summary.rounds, 1);
+    const speech = buildSummarySpeech(orch.summary);
+    assert.match(speech, /not a medical device/i);
   });
 });

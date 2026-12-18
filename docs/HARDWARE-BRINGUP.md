@@ -214,7 +214,7 @@ Fallback demo order: Glasses+H10 → Glasses+mock → Simulator+mock.
 | Baseline 60s | Unpaced; HR stable; RMSSD may warm up |
 | Paced 240s | 4s/6s at 6.0/min; adapt 4.5–7.0 by 0.5 every 15s |
 | RMSSD not rising | After N ticks → slow 0.5/min (`RMSSD_NOT_RISING`) |
-| Summary | HR before→after, RMSSD before→after, end rate; TTS wellness line |
+| Summary | HR before→after, RMSSD before→after, guided pace (coach cadence — e.g. 3.75/min for 4-4-4-4 = 60/16s; not measured user breath rate); TTS wellness line |
 | Disconnect | State `reconnecting` or session ends `sensor_disconnect` |
 
 Headless mirrors: `npm run replay -- responder` and `npm run e2e:timing`.

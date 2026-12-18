@@ -10,7 +10,7 @@ Standalone Polar H10–driven guided breathing coach for Rokid Glasses (AIUI).
 ## Boundaries
 
 - Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment.
-- **Primary runtime target: AIUI v0.20.1** (only version listed in Studio Global v1.4.0 as of 2026-12-14). Keep engine range flexible for nearby 0.20.x; do not assume 0.19-only APIs.
+- **Primary runtime target: AIUI v0.21.x** when listed (loaner glasses reported 0.21.1-RC); keep **0.20.1** compatible. Do not assume 0.19-only APIs.
 - Phase 1–3: MockHeartRateSource path — **required** for Studio Simulator and first glasses bring-up (Simulator has no Bluetooth; glasses synthetic uses demo signal).
 - Hardware adapters: `adapters/bluetooth-adapter.js`, `speech-adapter.js`, `tts-adapter.js`, `storage-adapter.js`, `platform.js` — inject fakes in Node tests.
 - Phase 4: BleHeartRateSource over Heart Rate Service `0x180D` / `0x2A37`. Bluetooth permission in Studio Permission Dependencies rendered **empty** → BLE permission string **UNVERIFIED**.
