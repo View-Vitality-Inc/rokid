@@ -748,8 +748,10 @@ export default {
     <text class="phase-label">{{phaseLabel}}</text>
     <view class="countdown-col">
       <text class="countdown">{{countdownText}}</text>
-      <view ink:if="{{showSkip}}" class="skip-wrap" bindtap="skipBaseline">
-        <text class="skip-text">SKIP</text>
+      <view ink:if="{{showSkip}}" class="skip-wrap">
+        <view class="skip-btn" bindtap="skipBaseline">
+          <text class="skip-text">SKIP</text>
+        </view>
         <text class="voice-cmd">Skip</text>
       </view>
     </view>
@@ -861,10 +863,21 @@ export default {
   flex-direction: column;
   align-items: flex-end;
 }
+.skip-btn {
+  padding: 0 8px;
+  height: 18px;
+  border: 2px solid #40ff5e;
+  border-radius: 4px;
+  background-color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
 .skip-text {
   font-size: 9px;
   font-weight: 500;
-  color: rgba(64,255,94,0.72);
+  color: #40ff5e;
 }
 .skip-wrap .voice-cmd {
   margin-top: 1px;

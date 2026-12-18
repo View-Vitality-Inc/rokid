@@ -67,8 +67,12 @@ export default {
     var self = this;
     this._speech = createSpeechAdapter({
       onCommand: function (cmd) {
-        if (cmd === 'again') self.again();
-        else if (cmd === 'home') self.home();
+        if (cmd === 'again') {
+          self.again();
+        } else if (cmd === 'home') {
+          // Voice "Home" → Breath Coach start, independent of highlight.
+          self.goHome();
+        }
       }
     });
     this._speech.start();
@@ -192,21 +196,41 @@ export default {
   },
 
   again() {
-    this._kickSpeech();
+    this._speech?.stop?.();
     wx.redirectTo({ url: '/pages/connect/index' });
   },
 
+  /** bindtap HOME */
   home() {
-    this._kickSpeech();
-    wx.reLaunch({ url: '/pages/home/index' });
+    this.goHome();
+  },
+
+  /**
+   * Navigate to Breath Coach start (home page). Used by bindtap, temple Enter
+   * when HOME is highlighted, and voice "home".
+   */
+  goHome() {
+    this.setData({ selectedIdx: 1 });
+    this._speech?.stop?.();
+    var url = '/pages/home/index';
+    if (typeof wx.reLaunch === 'function') {
+      wx.reLaunch({
+        url: url,
+        fail: function () {
+          wx.redirectTo({ url: url });
+        }
+      });
+    } else {
+      wx.redirectTo({ url: url });
+    }
   },
 
   _activateSelected() {
-    this._kickSpeech();
     if (this.data.selectedIdx === 0) {
       this.again();
     } else {
-      this.home();
+      // Temple Enter with HOME highlighted → Breath Coach start
+      this.goHome();
     }
   },
 
@@ -236,12 +260,13 @@ export default {
     if (code === 'Backspace' || code === 'GlobalHook') return;
 
     if (code === 'Enter' || code === 'enter') {
+      // Temple click: activate highlighted button (HOME → goHome)
       this._activateSelected();
       return;
     }
 
     // ArrowUp / ArrowLeft → previous (clamp at 0)
-    // ArrowDown / ArrowRight → next (clamp at 1)
+    // ArrowDown / ArrowRight → next (clamp at 1) — temple swipe highlight
     var isUp = code === 'ArrowUp' || code === 'ArrowLeft';
     var isDown = code === 'ArrowDown' || code === 'ArrowRight';
     if (!isUp && !isDown) return;
