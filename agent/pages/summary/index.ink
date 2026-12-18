@@ -11,6 +11,7 @@ import { createStorageAdapter } from '../../adapters/storage-adapter.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { HistoryStore } from '../../lib/history-store.js';
 import {
+  DUAL_GRAPH_GAP,
   drawDualSessionGraphs,
   flushCanvas,
   getCanvasContext
@@ -23,7 +24,7 @@ import {
 import { DISCLAIMER } from '../../lib/constants.js';
 
 var SUMMARY_GRAPH_W = 408;
-var SUMMARY_GRAPH_H = 86;
+var SUMMARY_GRAPH_H = 42 + DUAL_GRAPH_GAP + 42;
 var SUMMARY_GRAPH_ID = 'summaryGraphs';
 
 function fmtMetric(v) {
@@ -191,6 +192,7 @@ export default {
       drawDualSessionGraphs(ctx, {
         width: SUMMARY_GRAPH_W,
         height: SUMMARY_GRAPH_H,
+        gap: DUAL_GRAPH_GAP,
         now: t1,
         visibleMs: visibleMs,
         bpm: { points: series.bpm || [], y: bpmY },
@@ -295,9 +297,9 @@ export default {
 </script>
 
 <page class="page-root">
-  <!-- Band 1: full-session BPM + HRV (~85% width, stacked) -->
+  <!-- Band 1: full-session BPM + HRV (~85% width, centered, stacked) -->
   <view class="graphs-band">
-    <canvas id="summaryGraphs" class="graph-canvas" width="408" height="86"></canvas>
+    <canvas id="summaryGraphs" class="graph-canvas" width="408" height="94"></canvas>
   </view>
 
   <!-- Band 2: heading + reflective prompt -->
@@ -385,17 +387,21 @@ export default {
   align-items: center;
 }
 
-/* Band 1: full-session graphs */
+/* Band 1: full-session graphs — horizontally centered */
 .graphs-band {
-  width: 408px;
+  width: 100%;
   margin-bottom: 4px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  justify-content: center;
   align-items: center;
+  align-self: center;
 }
 .graph-canvas {
   width: 408px;
-  height: 86px;
+  height: 94px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 /* Band 2: heading + prompt */

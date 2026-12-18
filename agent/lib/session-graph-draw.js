@@ -18,6 +18,9 @@ export const GRAPH_COLORS = Object.freeze({
   bg: 'rgba(0, 0, 0, 0)',
 });
 
+/** Vertical gap between BPM (top) and HRV (bottom) bands — keeps Y labels readable. */
+export const DUAL_GRAPH_GAP = 10;
+
 function setStroke(ctx, color, width) {
   ctx.strokeStyle = color;
   if (typeof ctx.setStrokeStyle === 'function') ctx.setStrokeStyle(color);
@@ -186,7 +189,7 @@ export function drawScrollingSeries(ctx, opts) {
 export function drawDualSessionGraphs(ctx, opts) {
   const w = opts.width;
   const h = opts.height;
-  const gap = opts.gap ?? 3;
+  const gap = opts.gap ?? DUAL_GRAPH_GAP;
   const half = Math.floor((h - gap) / 2);
   const hrvFlat = Boolean(opts.hrvEstablishing) || !(opts.hrv.points && opts.hrv.points.length);
   const hrvPlaceholder =

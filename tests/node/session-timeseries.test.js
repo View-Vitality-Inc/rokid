@@ -193,7 +193,8 @@ describe('drawDualSessionGraphs + flushCanvas', () => {
     const ctx = mockCtx(ops);
     drawDualSessionGraphs(ctx, {
       width: 200,
-      height: 86,
+      height: 94,
+      gap: 10,
       now: 3000,
       visibleMs: 3000,
       bpm: {

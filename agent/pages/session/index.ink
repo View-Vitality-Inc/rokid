@@ -11,6 +11,7 @@ import { BleHeartRateSource } from '../../lib/ble-heart-rate-source.js';
 import { SessionOrchestrator } from '../../lib/session-orchestrator.js';
 import { SessionGraphModel } from '../../lib/session-timeseries.js';
 import {
+  DUAL_GRAPH_GAP,
   drawDualSessionGraphs,
   flushCanvas,
   getCanvasContext
@@ -26,7 +27,8 @@ import {
 
 /** One stacked canvas (~85% of 480px): BPM + HRV (avoids multi-canvas miss). */
 const GRAPH_W = 408;
-const GRAPH_H = 86;
+/** Two ~42px bands + gap so Y-axis labels aren’t scrunched. */
+const GRAPH_H = 42 + DUAL_GRAPH_GAP + 42;
 const GRAPH_CANVAS_ID = 'sessionGraphs';
 /** Stable redraw cadence — smooth scroll over true real-time. */
 const GRAPH_TICK_MS = 100;
@@ -211,6 +213,7 @@ export default {
       drawDualSessionGraphs(ctx, {
         width: GRAPH_W,
         height: GRAPH_H,
+        gap: DUAL_GRAPH_GAP,
         now: frame.now,
         visibleMs: frame.visibleMs,
         bpm: frame.bpm,
@@ -851,7 +854,7 @@ export default {
 
   <!-- Band 3: one stacked BPM+HRV canvas — always mounted so createCanvasContext resolves -->
   <view class="graphs-band {{showGraphs ? '' : 'graphs-hidden'}}">
-    <canvas id="sessionGraphs" class="graph-canvas" width="408" height="86"></canvas>
+    <canvas id="sessionGraphs" class="graph-canvas" width="408" height="94"></canvas>
   </view>
 
   <!-- Band 4: compact HR + HRV readings -->
@@ -991,14 +994,16 @@ export default {
   color: rgba(64,255,94,0.48);
 }
 
-/* Band 3: dual BPM + HRV graphs — ~85% width, centered, stacked */
+/* Band 3: dual BPM + HRV graphs — ~85% width, horizontally centered */
 .graphs-band {
-  width: 408px;
+  width: 100%;
   margin-top: 2px;
   margin-bottom: 2px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  justify-content: center;
   align-items: center;
+  align-self: center;
 }
 .graphs-hidden {
   height: 0;
@@ -1008,7 +1013,9 @@ export default {
 }
 .graph-canvas {
   width: 408px;
-  height: 86px;
+  height: 94px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 /* Band 4: compact HR + HRV readings */
