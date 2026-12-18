@@ -18,6 +18,7 @@ import {
 } from '../../lib/constants.js';
 import { createPlatform } from '../../adapters/platform.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
+import { exitAgent } from '../../adapters/exit-agent.js';
 import {
   collectBleDiagnostics,
   formatBleDiagLines,
@@ -411,6 +412,16 @@ export default {
   },
 
   _onVoiceCmd(cmd) {
+    if (cmd === 'exit') {
+      const self = this;
+      exitAgent({
+        speech: this._speech,
+        beforeExit() {
+          self._stopH10Scan?.();
+        }
+      });
+      return;
+    }
     if (cmd === 'pair' || cmd === 'retry') {
       if (this.data.selectPhase !== 'none') return;
       if (this.data.connState === 'searching') return;
@@ -431,6 +442,20 @@ export default {
       } else if (this.data.connState === 'connected') {
         this._activatePrimary();
       }
+      return;
+    }
+    if (cmd === 'next') {
+      // Voice "next" → same as tap NEXT on protocol select
+      if (this.data.selectPhase === 'protocol') {
+        this._confirmProtocol();
+      }
+      return;
+    }
+    if (cmd && cmd.indexOf('rounds:') === 0) {
+      // "five rounds" / "2 rounds" → set count (rounds phase only)
+      if (this.data.selectPhase !== 'rounds') return;
+      const n = Number(cmd.slice('rounds:'.length));
+      if (Number.isFinite(n)) this._setRounds(n);
       return;
     }
     if (cmd && cmd.indexOf('protocol:') === 0) {
@@ -625,6 +650,38 @@ export default {
     });
   },
 
+  _flashRoundsBoundary(boundary) {
+    this.setData({ roundsBoundary: boundary });
+    var self = this;
+    if (this._boundaryTimer) clearTimeout(this._boundaryTimer);
+    this._boundaryTimer = setTimeout(function () {
+      self.setData({ roundsBoundary: '' });
+    }, 1200);
+  },
+
+  /** Absolute set (voice “N rounds”); clamps like temple swipe. */
+  _setRounds(n) {
+    var next = Math.round(Number(n));
+    if (!Number.isFinite(next)) return;
+    var boundary = '';
+    if (next < MIN_ROUNDS) {
+      next = MIN_ROUNDS;
+      boundary = 'min';
+    } else if (next > MAX_ROUNDS) {
+      next = MAX_ROUNDS;
+      boundary = 'max';
+    }
+    if (next === this.data.rounds) {
+      if (boundary) this._flashRoundsBoundary(boundary);
+      return;
+    }
+    this.setData({
+      rounds: next,
+      roundsEstimate: formatEstimate(next, this.data.selectedProtocolCycleS),
+      roundsBoundary: ''
+    });
+  },
+
   _adjustRounds(delta) {
     var cur = this.data.rounds;
     var next = cur + delta;
@@ -639,12 +696,7 @@ export default {
     if (next === cur) {
       // Clamped — show boundary hint if at edge
       if ((delta < 0 && cur === MIN_ROUNDS) || (delta > 0 && cur === MAX_ROUNDS)) {
-        this.setData({ roundsBoundary: boundary });
-        var self = this;
-        if (this._boundaryTimer) clearTimeout(this._boundaryTimer);
-        this._boundaryTimer = setTimeout(function () {
-          self.setData({ roundsBoundary: '' });
-        }, 1200);
+        this._flashRoundsBoundary(boundary);
       }
       return;
     }
@@ -1102,6 +1154,13 @@ export default {
   <!-- Band: flex gap (negative space) -->
   <view class="flex-gap"></view>
 
+  <!-- Band: NEXT mid-screen (protocol phase) — tap / voice "next" / temple Enter -->
+  <view class="cta-row" ink:if="{{selectPhase === 'protocol'}}">
+    <view class="cta" bindtap="_confirmProtocol">
+      <text class="cta-text">NEXT</text>
+    </view>
+  </view>
+
   <!-- Band: BEGIN mid-screen (rounds phase) -->
   <view class="cta-row" ink:if="{{selectPhase === 'rounds'}}">
     <view class="cta" bindtap="_confirmRounds">
@@ -1292,7 +1351,8 @@ export default {
 
 /* ===== Protocol selection ===== */
 /* Replaces bands 3-8: 132px list + flex gap + 24px hint + 24px status = 180+flex
-   Heading 30 + subheading 22 = 52; remaining = 328-52 = 276; list 132 + hint 24 + status 24 = 180; flex = 96 */
+   Heading 30 + subheading 22 = 52; remaining = 328-52 = 276;
+   list 132 + NEXT CTA 44 + hint 24 + status 24 = 224; flex ≈ 52 */
 .protocol-band {
   width: 100%;
   display: flex;
@@ -1399,7 +1459,7 @@ export default {
   min-height: 0;
 }
 
-/* Band: CTA button — 44px (pair / rounds) */
+/* Band: CTA button — 44px (pair / protocol NEXT / rounds BEGIN) */
 .cta-row {
   height: 44px;
   display: flex;

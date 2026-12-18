@@ -10,6 +10,8 @@
  * Phrases (case-insensitive; more specific first):
  *   start session | start a reset | start → start
  *   begin breathing | begin → begin
+ *   next → next (protocol select → rounds)
+ *   exit → exit (any screen → close agent / standby)
  *   pair sensor | pair → pair
  *   retry → retry
  *   breathe again → again
@@ -17,17 +19,51 @@
  *   demo signal | demo → demo
  *   cycle → cycle
  *   3-3-3-3 | 4-4-4-4 | 5-5-5-5 → protocol:<id>
+ *   <number> rounds → rounds:<n>  (number then “rounds” only; 1–9 / one–nine)
  *   skip → skip (baseline only)
  *   stop | end | finish → stop
  *   slower | too fast → slower
  *   faster | too slow → faster
  */
 
+/** Spoken / digit forms for rounds voice set (MIN_ROUNDS..MAX_ROUNDS = 1..9). */
+const ROUNDS_WORD_TO_N = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+};
+
+/**
+ * Match “<number> rounds” only (not “rounds <number>”).
+ * @returns {string|null} `rounds:<n>` or null
+ */
+export function matchRoundsVoice(transcript) {
+  const t = String(transcript || '').toLowerCase().trim();
+  if (!t) return null;
+  // Number (word or digit) then “rounds” — reject “rounds …” by requiring number first.
+  const m = t.match(
+    /\b(one|two|three|four|five|six|seven|eight|nine|[1-9])\s+rounds\b/
+  );
+  if (!m) return null;
+  const token = m[1];
+  const n = ROUNDS_WORD_TO_N[token] != null ? ROUNDS_WORD_TO_N[token] : Number(token);
+  if (!Number.isFinite(n) || n < 1 || n > 9) return null;
+  return 'rounds:' + String(n);
+}
+
 export function matchVoiceCommand(transcript) {
   const t = String(transcript || '').toLowerCase().trim();
   if (!t) return null;
   if (/start\s+session|start\s+a\s+reset/.test(t)) return 'start';
   if (/begin\s+breathing|\bbegin\b/.test(t)) return 'begin';
+  if (/\bnext\b/.test(t)) return 'next';
+  if (/\bexit\b/.test(t)) return 'exit';
   if (/breathe\s+again/.test(t)) return 'again';
   if (/pair\s+sensor|\bpair\b/.test(t)) return 'pair';
   if (/\bretry\b/.test(t)) return 'retry';
@@ -40,6 +76,8 @@ export function matchVoiceCommand(transcript) {
     const d = proto[1];
     return 'protocol:' + d + '-' + d + '-' + d + '-' + d;
   }
+  const roundsCmd = matchRoundsVoice(t);
+  if (roundsCmd) return roundsCmd;
   if (/\bstop\b|\bend\b|finish/.test(t)) return 'stop';
   if (/slower|too\s+fast/.test(t)) return 'slower';
   if (/faster|too\s+slow/.test(t)) return 'faster';

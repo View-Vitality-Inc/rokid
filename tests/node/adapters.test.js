@@ -5,7 +5,11 @@ import {
   HR_SERVICE_ALIAS,
 } from '../../agent/adapters/bluetooth-adapter.js';
 import { createPlatform } from '../../agent/adapters/platform.js';
-import { matchVoiceCommand } from '../../agent/adapters/speech-adapter.js';
+import { exitAgent } from '../../agent/adapters/exit-agent.js';
+import {
+  matchRoundsVoice,
+  matchVoiceCommand,
+} from '../../agent/adapters/speech-adapter.js';
 import { createStorageAdapter } from '../../agent/adapters/storage-adapter.js';
 import {
   createTtsAdapter,
@@ -62,6 +66,10 @@ describe('matchVoiceCommand', () => {
     assert.equal(matchVoiceCommand('begin'), 'begin');
     assert.equal(matchVoiceCommand('Begin breathing'), 'begin');
     assert.equal(matchVoiceCommand('Begin'), 'begin');
+    assert.equal(matchVoiceCommand('next'), 'next');
+    assert.equal(matchVoiceCommand('Next please'), 'next');
+    assert.equal(matchVoiceCommand('exit'), 'exit');
+    assert.equal(matchVoiceCommand('please Exit now'), 'exit');
     assert.equal(matchVoiceCommand('Pair sensor'), 'pair');
     assert.equal(matchVoiceCommand('retry'), 'retry');
     assert.equal(matchVoiceCommand('Breathe again'), 'again');
@@ -75,7 +83,62 @@ describe('matchVoiceCommand', () => {
     assert.equal(matchVoiceCommand('STOP now'), 'stop');
     assert.equal(matchVoiceCommand('too fast'), 'slower');
     assert.equal(matchVoiceCommand('go faster'), 'faster');
+    assert.equal(matchVoiceCommand('two rounds'), 'rounds:2');
+    assert.equal(matchVoiceCommand('Five rounds please'), 'rounds:5');
+    assert.equal(matchVoiceCommand('9 rounds'), 'rounds:9');
     assert.equal(matchVoiceCommand('hello'), null);
+  });
+
+  it('matches number-then-rounds only', () => {
+    assert.equal(matchRoundsVoice('two rounds'), 'rounds:2');
+    assert.equal(matchRoundsVoice('five rounds'), 'rounds:5');
+    assert.equal(matchRoundsVoice('1 rounds'), 'rounds:1');
+    assert.equal(matchRoundsVoice('Seven rounds'), 'rounds:7');
+    // Must not match “rounds” then number
+    assert.equal(matchRoundsVoice('rounds two'), null);
+    assert.equal(matchRoundsVoice('rounds 5'), null);
+    assert.equal(matchRoundsVoice('rounds'), null);
+    assert.equal(matchRoundsVoice('zero rounds'), null);
+    assert.equal(matchRoundsVoice('ten rounds'), null);
+  });
+});
+
+describe('exitAgent', () => {
+  it('prefers wx.exitMiniProgram and stops speech', () => {
+    const calls = [];
+    const speech = { stop: () => calls.push('speech') };
+    const result = exitAgent({
+      speech,
+      beforeExit: () => calls.push('before'),
+      exitMiniProgram: (opts) => {
+        calls.push('exitMini');
+        opts?.success?.({ errMsg: 'exitMiniProgram:ok' });
+      },
+      windowClose: () => calls.push('windowClose'),
+    });
+    assert.equal(result.method, 'exitMiniProgram');
+    assert.deepEqual(calls, ['speech', 'before', 'exitMini']);
+  });
+
+  it('falls back to window.close when exitMiniProgram fails', () => {
+    const calls = [];
+    const result = exitAgent({
+      exitMiniProgram: (opts) => {
+        calls.push('exitMini');
+        opts?.fail?.({ errMsg: 'exitMiniProgram:fail' });
+      },
+      windowClose: () => calls.push('windowClose'),
+    });
+    assert.equal(result.method, 'window.close');
+    assert.deepEqual(calls, ['exitMini', 'windowClose']);
+  });
+
+  it('uses window.close when exitMiniProgram is unavailable', () => {
+    const result = exitAgent({
+      exitMiniProgram: null,
+      windowClose: () => {},
+    });
+    assert.equal(result.method, 'window.close');
   });
 });
 
