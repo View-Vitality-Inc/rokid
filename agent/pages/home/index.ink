@@ -91,13 +91,13 @@ export default {
     wx.navigateTo({ url: '/pages/connect/index' });
   },
   onVoiceWakeup(event) {
+    // Wake only arms ASR — button actions come from spoken phrases via speech-adapter.
     try {
       event?.preventDefault?.();
     } catch {
       /* ignore */
     }
     this._kickSpeech();
-    this.startSession();
   },
   onKeyUp(event) {
     this._kickSpeech();

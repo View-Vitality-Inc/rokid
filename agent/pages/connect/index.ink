@@ -509,13 +509,13 @@ export default {
   // --- Lifecycle / input ---
 
   onVoiceWakeup(event) {
+    // Wake only arms ASR — button actions come from spoken phrases via speech-adapter.
     try {
       event && event.preventDefault && event.preventDefault();
     } catch (e) {
       /* ignore */
     }
     this._kickSpeech();
-    this._activatePrimary();
   },
 
   _isPhantom() {
