@@ -236,6 +236,7 @@ describe('voice + TTS helpers', () => {
     });
     assert.match(expected, /four-second box breathing/i);
     assert.match(expected, /aiming for|calmer|regulated/i);
+    assert.match(expected, /guided box cadence/i);
     assert.match(expected, /3\.8|3\.7/);
 
     const unexpected = buildSummarySpeech({

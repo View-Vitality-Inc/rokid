@@ -344,6 +344,8 @@ export class SessionOrchestrator {
   }
 
   /**
+   * Guided pacer cadence in breaths/min (coach target), not measured user
+   * breath rate — there is no breath sensor. Box 4-4-4-4 → 60/16 = 3.75.
    * Prefer instance rateBpm; fall back to snapshot for pacers that only
    * expose rate in snapshot() (historical BoxPacer bug).
    * @returns {number|null}

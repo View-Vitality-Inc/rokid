@@ -205,11 +205,12 @@ export function buildSummarySpeech(summary) {
     meaning = 'Even without a clear biometric shift, finishing the paced round is the win.';
   }
 
+  // endRateBpm is guided pacer cadence (e.g. 3.75 for 4-4-4-4), not measured breath rate.
   let rateBit = '';
   if (summary.endRateBpm != null && Number.isFinite(summary.endRateBpm)) {
     rateBit = isBox
-      ? `You settled near ${summary.endRateBpm.toFixed(1)} breaths per minute on that box cadence.`
-      : `You finished near ${summary.endRateBpm.toFixed(1)} breaths per minute.`;
+      ? `The guided box cadence was about ${summary.endRateBpm.toFixed(1)} breaths per minute.`
+      : `The guided pace finished near ${summary.endRateBpm.toFixed(1)} breaths per minute.`;
   }
 
   const disclaimer =

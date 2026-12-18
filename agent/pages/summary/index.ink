@@ -33,6 +33,11 @@ function fmtDuration(ms) {
   return String(m) + ':' + String(r).padStart(2, '0');
 }
 
+/**
+ * Format guided pacer rate for the HUD.
+ * endRateBpm is the coach's guidance cadence (e.g. 3.75 for 4-4-4-4 box =
+ * 60 / 16s cycle), not a measured user breath rate — there is no breath sensor.
+ */
 function fmtPace(bpm) {
   if (bpm == null || !Number.isFinite(bpm)) return '—';
   return bpm.toFixed(2) + ' breaths/min';
@@ -139,10 +144,11 @@ export default {
       var speech = buildSummarySpeech(summary);
       if (tts.available()) {
         this._ttsPending = true;
+        // Label visible only while TTS is actively speaking; cleared in finish().
         this.setData({ ttsStatus: 'Speaking summary\u2026' });
         tts.speak(speech).then(finish, finish);
       } else {
-        this.setData({ ttsStatus: 'TTS unavailable \u2014 text only' });
+        this.setData({ ttsStatus: '' });
         this._kickSpeech();
       }
     } catch (e) {
@@ -361,8 +367,13 @@ export default {
     </view>
   </view>
 
-  <!-- Band 7: flex gap — 28px -->
+  <!-- Band 7: flex gap -->
   <view class="flex-gap"></view>
+
+  <!-- TTS status — centered just above the two buttons; only while speaking -->
+  <view class="tts-slot">
+    <text ink:if="{{ttsStatus}}" class="tts-text">{{ttsStatus}}</text>
+  </view>
 
   <!-- Band 8: two buttons — 44px -->
   <view class="btn-row">
@@ -377,11 +388,6 @@ export default {
   <!-- Band 9: disclaimer — 20px -->
   <view class="disclaimer-wrap">
     <text class="disclaimer">{{disclaimer}}</text>
-  </view>
-
-  <!-- TTS status (event feedback, not a reserved slot) -->
-  <view ink:if="{{ttsStatus}}" class="tts-overlay">
-    <text class="tts-text">{{ttsStatus}}</text>
   </view>
 </page>
 
@@ -528,10 +534,25 @@ export default {
   color: rgba(64, 255, 94, 0.72);
 }
 
-/* Band 7: flex gap — 28px */
+/* Band 7: flex gap */
 .flex-gap {
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/* TTS status — fixed slot just above buttons so layout does not jump */
+.tts-slot {
+  height: 14px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tts-text {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(64, 255, 94, 0.48);
+  text-align: center;
 }
 
 /* Band 8: buttons — 44px */
@@ -580,20 +601,5 @@ export default {
   line-height: 1.35;
   color: rgba(64, 255, 94, 0.48);
   text-align: center;
-}
-
-/* TTS status overlay — event feedback, appears and disappears */
-.tts-overlay {
-  position: absolute;
-  bottom: 24px;
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-}
-.tts-text {
-  font-size: 10px;
-  font-weight: 400;
-  color: rgba(64, 255, 94, 0.48);
 }
 </style>

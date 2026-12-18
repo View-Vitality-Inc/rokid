@@ -217,7 +217,9 @@ export class BoxPacer {
   }
 
   /**
-   * Breaths per minute for this fixed cycle.
+   * Guided breaths per minute for this fixed cycle (coach cadence).
+   * Example: 4-4-4-4 → cycle 16s → 3.75 bpm. This is not a measured user
+   * breath rate — the app has no breath sensor.
    * Exposed as a property so SessionOrchestrator can read `pacer.rateBpm`
    * the same way it does for AdaptivePacer (BoxPacer previously had none —
    * summary TTS crashed on `.toFixed` of undefined).
