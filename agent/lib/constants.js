@@ -38,8 +38,11 @@ export const HISTORY_MAX_SESSIONS = 20;
 export const AGENT_DISPLAY_NAME = 'Breath Coach';
 export const AGENT_VERSION = '1.0.0';
 export const AGENT_CATEGORY = 'Life';
-/** Primary Studio runtime (Global Studio v1.4.0 listed only 0.20.1 on 2026-12-14). */
-export const AIUI_RUNTIME_TARGET = '0.20.1';
+/**
+ * Prefer AIUI 0.21.x when Studio/glasses list it (loaner saw 0.21.1-RC).
+ * Keep 0.20.1 as documented fallback for older Studio Global listings.
+ */
+export const AIUI_RUNTIME_TARGET = '0.21.x';
 /** Wake / open phrase — UNVERIFIED whether Studio reserves this name globally. */
 export const AGENT_WAKE_NOTE =
   'UNVERIFIED: confirm "Breath Coach" is free in AIUI Studio / Hi Rokid before locking marketing copy.';
