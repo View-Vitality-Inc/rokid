@@ -238,17 +238,35 @@ export class SessionGraphModel {
    * @param {number} now
    */
   frame(now = Date.now()) {
-    const bpmPts = this.bpm.window(now, this.visibleMs);
+    // Include latest sample time so points aren't clipped if sample.t ≥ wall clock.
+    const tip = Math.max(now, this._lastBpmT || 0, this._lastHrvT || 0);
+    const bpmPts = this.bpm.window(tip, this.visibleMs);
     const hrvPts = this.hrvEstablishing
       ? []
-      : this.hrv.window(now, this.visibleMs);
+      : this.hrv.window(tip, this.visibleMs);
     return {
-      now,
+      now: tip,
       visibleMs: this.visibleMs,
       hrvEstablishing: this.hrvEstablishing,
       bpm: { points: bpmPts, y: this.bpmY.update(bpmPts) },
       hrv: { points: hrvPts, y: this.hrvY.update(hrvPts) },
     };
+  }
+
+  /**
+   * Full-session series for summary page (absolute timestamps).
+   * @returns {{ bpm: { t: number, v: number }[], hrv: { t: number, v: number }[], t0: number|null, t1: number|null }}
+   */
+  exportSeries() {
+    const bpm = this.bpm.points.slice();
+    const hrv = this.hrv.points.slice();
+    let t0 = null;
+    let t1 = null;
+    for (const p of bpm.concat(hrv)) {
+      if (t0 == null || p.t < t0) t0 = p.t;
+      if (t1 == null || p.t > t1) t1 = p.t;
+    }
+    return { bpm, hrv, t0, t1 };
   }
 
   clear() {
@@ -261,6 +279,37 @@ export class SessionGraphModel {
     this._lastBpmT = null;
     this._lastHrvT = null;
   }
+}
+
+/**
+ * Instant Y span for a static full-session chart (no easing).
+ * @param {SeriesPoint[]} pts
+ * @param {number} [minSpan]
+ * @returns {{ min: number, max: number }}
+ */
+export function staticYRange(pts, minSpan = MIN_Y_SPAN_HRV) {
+  if (!pts || !pts.length) {
+    return { min: 0, max: minSpan };
+  }
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of pts) {
+    if (!Number.isFinite(p.v)) continue;
+    if (p.v < lo) lo = p.v;
+    if (p.v > hi) hi = p.v;
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+    return { min: 0, max: minSpan };
+  }
+  let span = hi - lo;
+  if (span < minSpan) {
+    const mid = (hi + lo) / 2;
+    lo = mid - minSpan / 2;
+    hi = mid + minSpan / 2;
+    span = minSpan;
+  }
+  const pad = span * 0.12;
+  return { min: lo - pad, max: hi + pad };
 }
 
 /**

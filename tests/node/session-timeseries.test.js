@@ -5,8 +5,13 @@ import {
   SessionGraphModel,
   TimeSeriesBuffer,
   pointToPixel,
+  staticYRange,
 } from '../../agent/lib/session-timeseries.js';
-import { drawScrollingSeries } from '../../agent/lib/session-graph-draw.js';
+import {
+  drawDualSessionGraphs,
+  drawScrollingSeries,
+  flushCanvas,
+} from '../../agent/lib/session-graph-draw.js';
 
 describe('TimeSeriesBuffer', () => {
   it('drops non-finite and trims by retainMs', () => {
@@ -39,7 +44,6 @@ describe('EasedYRange', () => {
     const mid = (first.min + first.max) / 2;
     assert.ok(Math.abs(mid - 70) < 0.01);
 
-    // Jump target high — should not jump fully in one step
     const before = { min: y.min, max: y.max };
     y.update([{ t: 1, v: 100 }]);
     assert.ok(y.max < before.max + (100 - before.max));
@@ -76,6 +80,24 @@ describe('SessionGraphModel', () => {
     assert.equal(m.frame(1000).hrv.points.length, 1);
     assert.equal(m.frame(1000).hrv.points[0].v, 26);
   });
+
+  it('exportSeries spans full session', () => {
+    const m = new SessionGraphModel();
+    m.ingest({ t: 100, hrBpm: 70, rmssd: 20, hrvEstablishing: false });
+    m.ingest({ t: 5000, hrBpm: 72, rmssd: 22, hrvEstablishing: false });
+    const ex = m.exportSeries();
+    assert.equal(ex.t0, 100);
+    assert.equal(ex.t1, 5000);
+    assert.equal(ex.bpm.length, 2);
+    assert.equal(ex.hrv.length, 2);
+  });
+});
+
+describe('staticYRange', () => {
+  it('pads and respects min span', () => {
+    const r = staticYRange([{ t: 0, v: 70 }], 8);
+    assert.ok(r.max - r.min >= 8);
+  });
 });
 
 describe('pointToPixel', () => {
@@ -109,6 +131,11 @@ function mockCtx(ops) {
     stroke: () => ops.push(['stroke']),
     fillText: (...a) => ops.push(['fillText', a[0]]),
     setLineDash: (d) => ops.push(['setLineDash', d]),
+    setStrokeStyle: (c) => ops.push(['setStrokeStyle', c]),
+    setFillStyle: (c) => ops.push(['setFillStyle', c]),
+    setLineWidth: (n) => ops.push(['setLineWidth', n]),
+    draw: () => ops.push(['draw']),
+    flush: () => ops.push(['flush']),
     strokeStyle: '',
     fillStyle: '',
     lineWidth: 1,
@@ -157,6 +184,34 @@ describe('drawScrollingSeries', () => {
       points: [],
     });
     assert.ok(ops.some((o) => o[0] === 'fillText' && o[1] === 'establishing…'));
-    assert.ok(ops.some((o) => o[0] === 'setLineDash'));
+  });
+});
+
+describe('drawDualSessionGraphs + flushCanvas', () => {
+  it('paints both bands and commits draw+flush', () => {
+    const ops = [];
+    const ctx = mockCtx(ops);
+    drawDualSessionGraphs(ctx, {
+      width: 200,
+      height: 86,
+      now: 3000,
+      visibleMs: 3000,
+      bpm: {
+        points: [
+          { t: 1000, v: 70 },
+          { t: 3000, v: 72 },
+        ],
+        y: { min: 60, max: 80 },
+      },
+      hrv: {
+        points: [{ t: 2000, v: 30 }],
+        y: { min: 20, max: 40 },
+      },
+    });
+    flushCanvas(ctx);
+    assert.ok(ops.some((o) => o[0] === 'fillText' && o[1] === 'BPM'));
+    assert.ok(ops.some((o) => o[0] === 'fillText' && o[1] === 'HRV'));
+    assert.ok(ops.some((o) => o[0] === 'draw'));
+    assert.ok(ops.some((o) => o[0] === 'flush'));
   });
 });

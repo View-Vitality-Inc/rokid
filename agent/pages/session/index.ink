@@ -10,7 +10,11 @@ import { MockHeartRateSource } from '../../lib/mock-heart-rate-source.js';
 import { BleHeartRateSource } from '../../lib/ble-heart-rate-source.js';
 import { SessionOrchestrator } from '../../lib/session-orchestrator.js';
 import { SessionGraphModel } from '../../lib/session-timeseries.js';
-import { drawScrollingSeries, flushCanvas } from '../../lib/session-graph-draw.js';
+import {
+  drawDualSessionGraphs,
+  flushCanvas,
+  getCanvasContext
+} from '../../lib/session-graph-draw.js';
 import { BOX_PROTOCOLS } from '../../lib/constants.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import {
@@ -20,9 +24,10 @@ import {
   TEMPLE_SWIPE_DEBOUNCE_MS
 } from '../../lib/hardware-debug.js';
 
-/** Dual timeseries canvases (~85% of 480px width), stacked under breath ring. */
+/** One stacked canvas (~85% of 480px): BPM + HRV (avoids multi-canvas miss). */
 const GRAPH_W = 408;
-const GRAPH_H = 40;
+const GRAPH_H = 86;
+const GRAPH_CANVAS_ID = 'sessionGraphs';
 /** Stable redraw cadence — smooth scroll over true real-time. */
 const GRAPH_TICK_MS = 100;
 
@@ -149,6 +154,7 @@ export default {
   },
 
   onReady() {
+    this._graphsMounted = true;
     this._drawStaticRing();
     this._paintGraphs();
   },
@@ -196,38 +202,35 @@ export default {
 
   _paintGraphs() {
     if (!this._graphs || !this.data.showGraphs) return;
-    if (typeof wx === 'undefined' || !wx.createCanvasContext) return;
-    const now = Date.now();
-    const frame = this._graphs.frame(now);
-    const bpmCtx = wx.createCanvasContext('bpmGraph');
-    const hrvCtx = wx.createCanvasContext('hrvGraph');
-    if (bpmCtx) {
-      drawScrollingSeries(bpmCtx, {
+    // Wait until onReady so createCanvasContext can resolve the mounted node.
+    if (!this._graphsMounted) return;
+    const ctx = getCanvasContext(GRAPH_CANVAS_ID, this);
+    if (!ctx) return;
+    const frame = this._graphs.frame(Date.now());
+    try {
+      drawDualSessionGraphs(ctx, {
         width: GRAPH_W,
         height: GRAPH_H,
         now: frame.now,
         visibleMs: frame.visibleMs,
-        points: frame.bpm.points,
-        yMin: frame.bpm.y.min,
-        yMax: frame.bpm.y.max,
-        label: 'BPM'
+        bpm: frame.bpm,
+        hrv: frame.hrv,
+        hrvEstablishing: frame.hrvEstablishing
       });
-      flushCanvas(bpmCtx);
+      flushCanvas(ctx);
+    } catch (e) {
+      console.warn('session graph paint failed', e);
     }
-    if (hrvCtx) {
-      drawScrollingSeries(hrvCtx, {
-        width: GRAPH_W,
-        height: GRAPH_H,
-        now: frame.now,
-        visibleMs: frame.visibleMs,
-        points: frame.hrv.points,
-        yMin: frame.hrv.y.min,
-        yMax: frame.hrv.y.max,
-        label: 'HRV',
-        flat: frame.hrvEstablishing,
-        placeholder: frame.hrvEstablishing ? 'establishing…' : null
-      });
-      flushCanvas(hrvCtx);
+  },
+
+  /** Snapshot series into globalData before leaving for summary. */
+  _persistSessionSeries() {
+    try {
+      const app = getApp();
+      if (!app?.globalData || !this._graphs) return;
+      app.globalData.lastSessionSeries = this._graphs.exportSeries();
+    } catch {
+      /* ignore */
     }
   },
 
@@ -441,6 +444,7 @@ export default {
       this._navigating = true;
       const app = getApp();
       if (app?.globalData) app.globalData.lastSummary = snap.summary;
+      this._persistSessionSeries();
       this._tearDown();
       wx.redirectTo({ url: '/pages/summary/index' });
       return;
@@ -845,10 +849,9 @@ export default {
     </view>
   </view>
 
-  <!-- Band 3: dual scrolling BPM + HRV graphs (~85% width, stacked) -->
-  <view ink:if="{{showGraphs}}" class="graphs-band">
-    <canvas id="bpmGraph" class="graph-canvas" width="408" height="40"></canvas>
-    <canvas id="hrvGraph" class="graph-canvas" width="408" height="40"></canvas>
+  <!-- Band 3: one stacked BPM+HRV canvas — always mounted so createCanvasContext resolves -->
+  <view class="graphs-band {{showGraphs ? '' : 'graphs-hidden'}}">
+    <canvas id="sessionGraphs" class="graph-canvas" width="408" height="86"></canvas>
   </view>
 
   <!-- Band 4: compact HR + HRV readings -->
@@ -995,12 +998,17 @@ export default {
   margin-bottom: 2px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
   align-items: center;
+}
+.graphs-hidden {
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
 }
 .graph-canvas {
   width: 408px;
-  height: 40px;
+  height: 86px;
 }
 
 /* Band 4: compact HR + HRV readings */
