@@ -440,6 +440,13 @@ export default {
       }
       return;
     }
+    if (cmd && cmd.indexOf('rounds:') === 0) {
+      // "five rounds" / "2 rounds" → set count (rounds phase only)
+      if (this.data.selectPhase !== 'rounds') return;
+      const n = Number(cmd.slice('rounds:'.length));
+      if (Number.isFinite(n)) this._setRounds(n);
+      return;
+    }
     if (cmd && cmd.indexOf('protocol:') === 0) {
       if (this.data.selectPhase !== 'protocol') return;
       const id = cmd.slice('protocol:'.length);
@@ -632,6 +639,38 @@ export default {
     });
   },
 
+  _flashRoundsBoundary(boundary) {
+    this.setData({ roundsBoundary: boundary });
+    var self = this;
+    if (this._boundaryTimer) clearTimeout(this._boundaryTimer);
+    this._boundaryTimer = setTimeout(function () {
+      self.setData({ roundsBoundary: '' });
+    }, 1200);
+  },
+
+  /** Absolute set (voice “N rounds”); clamps like temple swipe. */
+  _setRounds(n) {
+    var next = Math.round(Number(n));
+    if (!Number.isFinite(next)) return;
+    var boundary = '';
+    if (next < MIN_ROUNDS) {
+      next = MIN_ROUNDS;
+      boundary = 'min';
+    } else if (next > MAX_ROUNDS) {
+      next = MAX_ROUNDS;
+      boundary = 'max';
+    }
+    if (next === this.data.rounds) {
+      if (boundary) this._flashRoundsBoundary(boundary);
+      return;
+    }
+    this.setData({
+      rounds: next,
+      roundsEstimate: formatEstimate(next, this.data.selectedProtocolCycleS),
+      roundsBoundary: ''
+    });
+  },
+
   _adjustRounds(delta) {
     var cur = this.data.rounds;
     var next = cur + delta;
@@ -646,12 +685,7 @@ export default {
     if (next === cur) {
       // Clamped — show boundary hint if at edge
       if ((delta < 0 && cur === MIN_ROUNDS) || (delta > 0 && cur === MAX_ROUNDS)) {
-        this.setData({ roundsBoundary: boundary });
-        var self = this;
-        if (this._boundaryTimer) clearTimeout(this._boundaryTimer);
-        this._boundaryTimer = setTimeout(function () {
-          self.setData({ roundsBoundary: '' });
-        }, 1200);
+        this._flashRoundsBoundary(boundary);
       }
       return;
     }

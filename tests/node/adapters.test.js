@@ -5,7 +5,10 @@ import {
   HR_SERVICE_ALIAS,
 } from '../../agent/adapters/bluetooth-adapter.js';
 import { createPlatform } from '../../agent/adapters/platform.js';
-import { matchVoiceCommand } from '../../agent/adapters/speech-adapter.js';
+import {
+  matchRoundsVoice,
+  matchVoiceCommand,
+} from '../../agent/adapters/speech-adapter.js';
 import { createStorageAdapter } from '../../agent/adapters/storage-adapter.js';
 import {
   createTtsAdapter,
@@ -77,7 +80,23 @@ describe('matchVoiceCommand', () => {
     assert.equal(matchVoiceCommand('STOP now'), 'stop');
     assert.equal(matchVoiceCommand('too fast'), 'slower');
     assert.equal(matchVoiceCommand('go faster'), 'faster');
+    assert.equal(matchVoiceCommand('two rounds'), 'rounds:2');
+    assert.equal(matchVoiceCommand('Five rounds please'), 'rounds:5');
+    assert.equal(matchVoiceCommand('9 rounds'), 'rounds:9');
     assert.equal(matchVoiceCommand('hello'), null);
+  });
+
+  it('matches number-then-rounds only', () => {
+    assert.equal(matchRoundsVoice('two rounds'), 'rounds:2');
+    assert.equal(matchRoundsVoice('five rounds'), 'rounds:5');
+    assert.equal(matchRoundsVoice('1 rounds'), 'rounds:1');
+    assert.equal(matchRoundsVoice('Seven rounds'), 'rounds:7');
+    // Must not match “rounds” then number
+    assert.equal(matchRoundsVoice('rounds two'), null);
+    assert.equal(matchRoundsVoice('rounds 5'), null);
+    assert.equal(matchRoundsVoice('rounds'), null);
+    assert.equal(matchRoundsVoice('zero rounds'), null);
+    assert.equal(matchRoundsVoice('ten rounds'), null);
   });
 });
 
