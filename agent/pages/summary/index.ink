@@ -57,8 +57,6 @@ export default {
     paceText: '—',
     disclaimer: DISCLAIMER,
     selectedIdx: 0,
-    voiceAgain: 'Breathe again',
-    voiceHome: 'Home',
     ttsStatus: ''
   },
 
@@ -340,19 +338,13 @@ export default {
   <!-- Band 7: flex gap — 28px -->
   <view class="flex-gap"></view>
 
-  <!-- Band 8: two buttons + voice hints -->
+  <!-- Band 8: two buttons — 44px -->
   <view class="btn-row">
-    <view class="btn-wrap">
-      <view class="btn {{selectedIdx === 0 ? 'btn-selected' : ''}}" bindtap="again">
-        <text class="btn-text {{selectedIdx === 0 ? 'btn-text-selected' : ''}}">BREATHE AGAIN</text>
-      </view>
-      <text class="voice-cmd">{{voiceAgain}}</text>
+    <view class="btn {{selectedIdx === 0 ? 'btn-selected' : ''}}" bindtap="again">
+      <text class="btn-text {{selectedIdx === 0 ? 'btn-text-selected' : ''}}">BREATHE AGAIN</text>
     </view>
-    <view class="btn-wrap">
-      <view class="btn {{selectedIdx === 1 ? 'btn-selected' : ''}}" bindtap="home">
-        <text class="btn-text {{selectedIdx === 1 ? 'btn-text-selected' : ''}}">HOME</text>
-      </view>
-      <text class="voice-cmd">{{voiceHome}}</text>
+    <view class="btn {{selectedIdx === 1 ? 'btn-selected' : ''}}" bindtap="home">
+      <text class="btn-text {{selectedIdx === 1 ? 'btn-text-selected' : ''}}">HOME</text>
     </view>
   </view>
 
@@ -516,24 +508,19 @@ export default {
   min-height: 0;
 }
 
-/* Band 8: buttons + voice hints */
+/* Band 8: buttons — 44px */
 .btn-row {
+  height: 44px;
   width: 100%;
   display: flex;
   flex-direction: row;
   gap: 12px;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
 }
-.btn-wrap {
+.btn {
   flex: 1 1 0;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.btn {
-  width: 100%;
   height: 32px;
   border: 2px solid #40ff5e;
   border-radius: 4px;
@@ -541,7 +528,6 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  box-sizing: border-box;
 }
 .btn-selected {
   background-color: rgba(64, 255, 94, 0.12);
@@ -553,14 +539,6 @@ export default {
 }
 .btn-text-selected {
   color: #40ff5e;
-}
-.voice-cmd {
-  margin-top: 2px;
-  font-size: 9px;
-  font-style: italic;
-  font-weight: 400;
-  color: rgba(64, 255, 94, 0.48);
-  text-align: center;
 }
 
 /* Band 9: disclaimer — 20px */

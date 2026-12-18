@@ -37,13 +37,6 @@ const BUTTON_MAP = {
   error:     'RETRY'
 };
 
-const VOICE_CMD_MAP = {
-  idle:      'Pair sensor',
-  searching: 'Pair sensor',
-  connected: 'Begin breathing',
-  error:     'Retry'
-};
-
 const PAIR_TIMEOUT_MS = 15000;
 const PHANTOM_WINDOW_MS = 800;
 const ALIAS_DEDUPE_MS = 1200;
@@ -80,7 +73,6 @@ export default {
     statusGlyph: STATUS_MAP.idle.glyph,
     statusLabel: STATUS_MAP.idle.label,
     buttonLabel: BUTTON_MAP.idle,
-    voiceCmd: VOICE_CMD_MAP.idle,
     buttonDisabled: false,
     illustrationDim: false,
     showCanvas: true,
@@ -253,7 +245,6 @@ export default {
       statusGlyph: s.glyph,
       statusLabel: s.label,
       buttonLabel: BUTTON_MAP[state] || 'PAIR SENSOR',
-      voiceCmd: VOICE_CMD_MAP[state] || VOICE_CMD_MAP.idle,
       buttonDisabled: isSearching,
       illustrationDim: isSearching,
       showCanvas: state !== 'connected',
@@ -672,10 +663,7 @@ export default {
         <view class="proto-marker">
           <view ink:if="{{protocolIdx === index}}" class="proto-marker-active"></view>
         </view>
-        <view class="proto-label-col">
-          <text class="proto-label {{protocolIdx === index ? 'proto-label-active' : ''}}">{{item.label}}</text>
-          <text class="voice-cmd">{{item.label}}</text>
-        </view>
+        <text class="proto-label {{protocolIdx === index ? 'proto-label-active' : ''}}">{{item.label}}</text>
         <view class="proto-spacer"></view>
         <text class="proto-cycle">{{item.cycleS}}s / round</text>
       </view>
@@ -698,21 +686,15 @@ export default {
 
   <!-- Band: BEGIN mid-screen (rounds phase) -->
   <view class="cta-row" ink:if="{{selectPhase === 'rounds'}}">
-    <view class="cta-wrap">
-      <view class="cta" bindtap="_confirmRounds">
-        <text class="cta-text">BEGIN</text>
-      </view>
-      <text class="voice-cmd">Begin</text>
+    <view class="cta" bindtap="_confirmRounds">
+      <text class="cta-text">BEGIN</text>
     </view>
   </view>
 
   <!-- Band: CTA button (pair/idle/error states only) -->
   <view class="cta-row" ink:if="{{selectPhase === 'none'}}">
-    <view class="cta-wrap">
-      <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}}" bindtap="_activatePrimary">
-        <text class="cta-text">{{buttonLabel}}</text>
-      </view>
-      <text class="voice-cmd">{{voiceCmd}}</text>
+    <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}}" bindtap="_activatePrimary">
+      <text class="cta-text">{{buttonLabel}}</text>
     </view>
   </view>
 
@@ -731,14 +713,8 @@ export default {
   <view ink:if="{{devOverlay}}" class="dev-overlay">
     <text class="dev-text">{{devText}}</text>
     <view class="dev-buttons">
-      <view class="dev-btn-wrap">
-        <view class="dev-btn" bindtap="useDemo"><text class="dev-btn-text">Demo signal</text></view>
-        <text class="voice-cmd">Demo signal</text>
-      </view>
-      <view class="dev-btn-wrap">
-        <view class="dev-btn" bindtap="cycleScenario"><text class="dev-btn-text">Cycle: {{scenario}}</text></view>
-        <text class="voice-cmd">Cycle</text>
-      </view>
+      <view class="dev-btn" bindtap="useDemo"><text class="dev-btn-text">Demo signal</text></view>
+      <view class="dev-btn" bindtap="cycleScenario"><text class="dev-btn-text">Cycle: {{scenario}}</text></view>
     </view>
     <text class="dev-hint">Backspace closes</text>
   </view>
@@ -869,14 +845,8 @@ export default {
   background-color: #40ff5e;
   border-radius: 2px;
 }
-.proto-label-col {
-  margin-left: 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-width: 0;
-}
 .proto-label {
+  margin-left: 12px;
   font-size: 16px;
   font-weight: 500;
   font-family: monospace;
@@ -941,16 +911,12 @@ export default {
   min-height: 0;
 }
 
-/* Band: CTA button + voice hint (pair states only) */
+/* Band: CTA button — 44px (pair / rounds) */
 .cta-row {
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.cta-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
 }
 .cta {
   padding: 0 24px;
@@ -972,14 +938,6 @@ export default {
 }
 .cta.cta-disabled .cta-text {
   color: rgba(64,255,94,0.24);
-}
-.voice-cmd {
-  margin-top: 2px;
-  font-size: 9px;
-  font-style: italic;
-  font-weight: 400;
-  color: rgba(64,255,94,0.48);
-  text-align: center;
 }
 
 /* Band: hint line — 24px (selection phases) */
@@ -1038,11 +996,6 @@ export default {
   display: flex;
   flex-direction: row;
   gap: 10px;
-}
-.dev-btn-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
 }
 .dev-btn {
   padding: 4px 8px;

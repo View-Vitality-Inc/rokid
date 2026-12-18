@@ -50,7 +50,6 @@ export default {
     rateText: '—',
     timingText: '',
     buttonLabel: 'STOP',
-    voiceCmd: 'Stop',
     stopArmed: false,
     stopHint: '',
     modeLabel: 'mock',
@@ -474,7 +473,6 @@ export default {
       rateText: rate,
       timingText: timing,
       buttonLabel: 'STOP',
-      voiceCmd: 'Stop',
       statusGlyph: glyph,
       statusLabel: status
     };
@@ -518,7 +516,6 @@ export default {
       showError: true,
       errorText: message || 'Sensor disconnected',
       buttonLabel: 'RETRY',
-      voiceCmd: 'Retry',
       statusGlyph: '\u25CB',
       statusLabel: 'disconnected',
       hrFreshness: 'stale'
@@ -588,7 +585,6 @@ export default {
       rateText: '—',
       timingText: '',
       buttonLabel: 'STOP',
-      voiceCmd: 'Stop',
       stopArmed: false,
       stopHint: '',
       statusGlyph: '\u25CB',
@@ -752,7 +748,6 @@ export default {
         <view class="skip-btn" bindtap="skipBaseline">
           <text class="skip-text">SKIP</text>
         </view>
-        <text class="voice-cmd">Skip</text>
       </view>
     </view>
   </view>
@@ -794,13 +789,10 @@ export default {
   <!-- Band 6: flex gap — 36px -->
   <view class="flex-gap"></view>
 
-  <!-- Band 7: primary button + voice hint -->
+  <!-- Band 7: primary button — 44px -->
   <view class="cta-row">
-    <view class="cta-wrap">
-      <view class="cta" bindtap="_handleEnter">
-        <text class="cta-text">{{buttonLabel}}</text>
-      </view>
-      <text class="voice-cmd">{{voiceCmd}}</text>
+    <view class="cta" bindtap="_handleEnter">
+      <text class="cta-text">{{buttonLabel}}</text>
     </view>
   </view>
 
@@ -878,10 +870,6 @@ export default {
   font-size: 9px;
   font-weight: 500;
   color: #40ff5e;
-}
-.skip-wrap .voice-cmd {
-  margin-top: 1px;
-  text-align: right;
 }
 
 /* Band 2: breathing ring / error — 120px */
@@ -1010,16 +998,12 @@ export default {
   min-height: 0;
 }
 
-/* Band 7: primary button + voice hint */
+/* Band 7: primary button — 44px */
 .cta-row {
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.cta-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
 }
 .cta {
   padding: 0 24px;
@@ -1035,14 +1019,6 @@ export default {
   font-size: 11px;
   font-weight: 500;
   color: #40ff5e;
-}
-.voice-cmd {
-  margin-top: 2px;
-  font-size: 9px;
-  font-style: italic;
-  font-weight: 400;
-  color: rgba(64,255,94,0.48);
-  text-align: center;
 }
 
 /* Band 8: status line — 24px */
