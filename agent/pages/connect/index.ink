@@ -20,8 +20,21 @@ import { createPlatform } from '../../adapters/platform.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import {
   collectBleDiagnostics,
-  formatBleDiagLines
+  formatBleDiagLines,
+  templeSwipeDelta,
+  isTempleSwipeCode,
+  TEMPLE_SWIPE_DEBOUNCE_MS
 } from '../../lib/hardware-debug.js';
+import {
+  createSimulatedH10List,
+  formatH10Identity,
+  isPolarH10Candidate,
+  normalizeScanEvent,
+  probeDeviceRssi,
+  rssiToBars,
+  upsertH10ScanHit,
+  POLAR_H10_DISPLAY_NAME
+} from '../../lib/polar-h10-pairing.js';
 
 const STATUS_MAP = {
   idle:      { glyph: '\u25CB', label: 'Awaiting connection',         luminance: '48' },
@@ -90,7 +103,20 @@ export default {
     rounds: DEFAULT_ROUNDS,
     roundsEstimate: '',
     roundsBoundary: '',
-    selectHint: ''
+    selectHint: '',
+    // Nearby Polar H10 scan list (multi-device)
+    h10Devices: [],
+    h10FocusIdx: 0,
+    showH10List: false,
+    scanNote: '',
+    simulatedScan: false,
+    // Connected identity / optional RSSI (protocol screen status band)
+    connectedIdentity: '',
+    showRssi: false,
+    rssiBars: 0,
+    rssiRing1On: false,
+    rssiRing2On: false,
+    rssiRing3On: false
   },
 
   onLoad() {
@@ -99,14 +125,18 @@ export default {
       app.globalData.sourceMode = 'mock';
     }
     this._selectArmedAt = Date.now();
+    this._deviceMap = new Map();
+    this._scanSession = null;
     const self = this;
     this._speech = createSpeechAdapter({
       onCommand: (cmd) => self._onVoiceCmd(cmd)
     });
     this._speech.start();
+    this._startH10Scan();
   },
 
   onUnload() {
+    this._stopH10Scan();
     this._speech?.stop?.();
   },
 
@@ -122,16 +152,189 @@ export default {
   onShow() {
     this._selectArmedAt = Date.now();
     this._kickSpeech();
+    if (this.data.selectPhase === 'none' && this.data.connState !== 'connected') {
+      this._startH10Scan();
+    }
   },
 
   _kickSpeech() {
     this._speech?.kick?.() || this._speech?.start?.();
   },
 
+  _applyRssiBars(rssi) {
+    const bars = rssiToBars(rssi);
+    this.setData({
+      showRssi: true,
+      rssiBars: bars,
+      rssiRing1On: bars >= 1,
+      rssiRing2On: bars >= 2,
+      rssiRing3On: bars >= 3
+    });
+  },
+
+  _clearRssi() {
+    this.setData({
+      showRssi: false,
+      rssiBars: 0,
+      rssiRing1On: false,
+      rssiRing2On: false,
+      rssiRing3On: false
+    });
+  },
+
+  async _stopH10Scan() {
+    const scan = this._scanSession;
+    this._scanSession = null;
+    if (this._simScanTimer) {
+      clearTimeout(this._simScanTimer);
+      this._simScanTimer = null;
+    }
+    if (!scan) return;
+    try {
+      await scan.stop?.();
+    } catch (e) {
+      /* ignore */
+    }
+  },
+
+  _ingestScanHit(rawEvent, bleAdapter) {
+    const hit = normalizeScanEvent(rawEvent);
+    if (!hit.id) return;
+    if (hit.name && !isPolarH10Candidate(hit.name) && !/^polar/i.test(hit.name)) {
+      return;
+    }
+    if (hit.device) this._deviceMap.set(hit.id, hit.device);
+    if (hit.rssi != null) bleAdapter?.markRssiSeen?.();
+    const list = upsertH10ScanHit(this.data.h10Devices || [], hit);
+    var focus = this.data.h10FocusIdx || 0;
+    if (focus >= list.length) focus = Math.max(0, list.length - 1);
+    this.setData({
+      h10Devices: list,
+      h10FocusIdx: focus,
+      showH10List: list.length > 0,
+      scanNote:
+        list.length > 1
+          ? 'Swipe to choose H10 \u00B7 Pair sensor / click to pair'
+          : list.length === 1
+            ? '1 H10 found \u00B7 Pair sensor / click to pair'
+            : this.data.scanNote
+    });
+  },
+
+  async _startH10Scan() {
+    if (this._scanStarting) return;
+    if (this.data.connState === 'connected') return;
+    this._scanStarting = true;
+    await this._stopH10Scan();
+    this._deviceMap = new Map();
+
+    const platform = createPlatform();
+    const ble = platform.bluetooth;
+
+    if (!ble.available() || !ble.canScan?.()) {
+      // Simulator / missing hardware — seed selectable fake H10s (incl. RSSI).
+      const list = createSimulatedH10List();
+      list.forEach((d) => {
+        this._deviceMap.set(d.id, {
+          id: d.id,
+          name: d.name,
+          rssi: d.rssi,
+          gatt: {
+            connect: async () => {
+              throw Object.assign(new Error('Simulated H10 — use demo path'), {
+                code: 'BLE_SIMULATED'
+              });
+            }
+          }
+        });
+      });
+      this.setData({
+        h10Devices: list,
+        h10FocusIdx: 0,
+        showH10List: true,
+        simulatedScan: true,
+        scanNote: 'Simulated H10s (no BLE) \u00B7 Swipe \u00B7 Pair sensor'
+      });
+      this._scanStarting = false;
+      return;
+    }
+
+    this.setData({
+      simulatedScan: false,
+      scanNote: 'Scanning for Polar H10\u2026',
+      showH10List: (this.data.h10Devices || []).length > 0
+    });
+
+    try {
+      const scan = await ble.scanDevices();
+      this._scanSession = scan;
+      const self = this;
+      scan.onDeviceFound((event) => {
+        if (self._scanSession !== scan) return;
+        self._ingestScanHit(event, ble);
+      });
+    } catch (err) {
+      // Fall back to simulated list so Studio still exercises selection UX.
+      const list = createSimulatedH10List();
+      list.forEach((d) => this._deviceMap.set(d.id, { id: d.id, name: d.name, rssi: d.rssi }));
+      this.setData({
+        h10Devices: list,
+        h10FocusIdx: 0,
+        showH10List: true,
+        simulatedScan: true,
+        scanNote:
+          'Scan failed \u2014 simulated list (' +
+          String(err && err.message || err) +
+          ')'
+      });
+    }
+    this._scanStarting = false;
+  },
+
+  _moveH10Focus(delta) {
+    const list = this.data.h10Devices || [];
+    if (list.length === 0) return;
+    var cur = this.data.h10FocusIdx || 0;
+    var next = cur + delta;
+    if (next < 0) next = 0;
+    if (next > list.length - 1) next = list.length - 1;
+    if (next === cur) return;
+    this.setData({ h10FocusIdx: next });
+  },
+
+  _focusedH10() {
+    const list = this.data.h10Devices || [];
+    if (!list.length) return null;
+    const idx = Math.min(Math.max(0, this.data.h10FocusIdx || 0), list.length - 1);
+    return list[idx] || null;
+  },
+
+  _selectH10Row(e) {
+    // Simulator / tap: focus row; second tap on focused pairs.
+    var idx = e && e.currentTarget && e.currentTarget.dataset
+      ? Number(e.currentTarget.dataset.index)
+      : Number(e);
+    if (!Number.isFinite(idx)) {
+      idx = typeof e === 'number' ? e : -1;
+    }
+    const list = this.data.h10Devices || [];
+    if (idx < 0 || idx >= list.length) return;
+    if (idx === this.data.h10FocusIdx) {
+      this.pairSensor();
+      return;
+    }
+    this.setData({ h10FocusIdx: idx });
+  },
+
   _onVoiceCmd(cmd) {
     if (cmd === 'pair' || cmd === 'retry') {
       if (this.data.selectPhase !== 'none') return;
       if (this.data.connState === 'searching') return;
+      // Voice "pair sensor" always pairs the focused H10 when a list exists.
+      if ((this.data.h10Devices || []).length > 0) {
+        this.pairSensor();
+        return;
+      }
       this._activatePrimary();
       return;
     }
@@ -247,7 +450,7 @@ export default {
       buttonLabel: BUTTON_MAP[state] || 'PAIR SENSOR',
       buttonDisabled: isSearching,
       illustrationDim: isSearching,
-      showCanvas: state !== 'connected',
+      showCanvas: state !== 'connected' && !(this.data.h10Devices || []).length,
       showHr: false
     };
     // On connected → enter protocol selection phase
@@ -256,8 +459,13 @@ export default {
       patch.selectPhase = 'protocol';
       patch.selectHint = 'Swipe to choose \u00B7 Click to select \u00B7 Double-click to exit';
       patch.statusLabel = 'Connected';
+      patch.showH10List = false;
     } else {
       patch.selectPhase = 'none';
+      if (state !== 'searching') {
+        patch.connectedIdentity = '';
+        this._clearRssi();
+      }
     }
     this.setData(patch);
   },
@@ -407,14 +615,11 @@ export default {
     if (this.data.connState === 'searching') return;
     const platform = createPlatform();
     const app = getApp();
-
-    if (!platform.bluetooth.available()) {
-      this._setConnState('error');
-      this.setData({ statusLabel: 'Bluetooth unavailable \u2014 use device' });
-      return;
-    }
+    const focused = this._focusedH10();
+    const ble = platform.bluetooth;
 
     this._setConnState('searching');
+    this.setData({ statusLabel: focused ? 'Pairing ' + focused.label + '\u2026' : 'Pick H10\u2026' });
 
     let timeoutId = null;
     const timeoutPromise = new Promise((_, reject) => {
@@ -424,26 +629,105 @@ export default {
     });
 
     try {
-      const device = await Promise.race([
-        platform.bluetooth.requestDevice(),
-        timeoutPromise
-      ]);
+      let device = null;
+      let fromScan = false;
+
+      if (focused && this._deviceMap && this._deviceMap.has(focused.id)) {
+        device = this._deviceMap.get(focused.id);
+        fromScan = true;
+      }
+
+      if (!device && ble.available()) {
+        // Fallback: system chooser when list empty / device map miss.
+        device = await Promise.race([ble.requestDevice(), timeoutPromise]);
+      }
+
       if (timeoutId) clearTimeout(timeoutId);
+      await this._stopH10Scan();
+
+      if (!device) {
+        throw new Error('No H10 selected');
+      }
+
+      const identity = formatH10Identity(device.name || focused?.name, device.id || focused?.id);
+      let rssi =
+        typeof focused?.rssi === 'number'
+          ? focused.rssi
+          : typeof device.rssi === 'number'
+            ? device.rssi
+            : null;
+
+      const simulated = this.data.simulatedScan || device?.gatt?.connect == null;
+      if (simulated || !ble.available()) {
+        // Missing hardware: remember identity for protocol UI; session uses mock.
+        if (app && app.globalData) {
+          app.globalData.sourceMode = 'mock';
+          app.globalData.bleDevice = null;
+          app.globalData.pairedH10Meta = {
+            id: device.id || focused?.id,
+            name: POLAR_H10_DISPLAY_NAME,
+            shortId: focused?.shortId,
+            rssi,
+            simulated: true
+          };
+        }
+        this.setData({ connectedIdentity: identity });
+        if (rssi != null) this._applyRssiBars(rssi);
+        else this._clearRssi();
+        this._setConnState('connected');
+        return;
+      }
 
       if (app && app.globalData) {
         app.globalData.sourceMode = 'ble';
         app.globalData.bleDevice = device;
+        app.globalData.pairedH10Meta = {
+          id: device.id,
+          name: device.name || POLAR_H10_DISPLAY_NAME,
+          rssi,
+          simulated: false,
+          fromScan
+        };
       }
+
+      // Best-effort RSSI if scan did not provide it (often unavailable on AIUI).
+      if (rssi == null) {
+        try {
+          const probe = await probeDeviceRssi(device, { timeoutMs: 900 });
+          if (probe.supported) {
+            rssi = probe.rssi;
+            ble.markRssiSeen?.();
+          }
+        } catch (e) {
+          /* ignore */
+        }
+      }
+
+      this.setData({ connectedIdentity: identity });
+      if (rssi != null) this._applyRssiBars(rssi);
+      else this._clearRssi();
       this._setConnState('connected');
     } catch (err) {
       if (timeoutId) clearTimeout(timeoutId);
       const msg = String(err && err.message || err);
       if (app && app.globalData) {
         app.globalData.bleDevice = null;
+        app.globalData.pairedH10Meta = null;
       }
+      this.setData({ connectedIdentity: '' });
+      this._clearRssi();
       this._setConnState('error');
       if (msg === 'PAIR_TIMEOUT') {
         this.setData({ statusLabel: 'Signal lost \u2014 Retry' });
+      } else if (/No H10/i.test(msg)) {
+        this.setData({ statusLabel: 'No H10 in list \u2014 wait for scan' });
+        this._startH10Scan();
+      } else {
+        this.setData({
+          statusLabel: 'Pair failed \u2014 Retry',
+          scanNote: String(err && err.message || err)
+        });
+        this._startH10Scan();
       }
     }
   },
@@ -600,10 +884,24 @@ export default {
       return;
     }
 
-    // --- Pair / idle / error phases (existing logic) ---
+    // --- Pair / idle / error phases ---
     if (code === 'Backspace') return;
 
-    // ArrowDown x3 within 1.2s opens dev mode (only in idle)
+    // Temple swipe advances focus through detected H10 list.
+    if (isTempleSwipeCode(code) && (this.data.h10Devices || []).length > 0) {
+      const nowSwipe = Date.now();
+      if (this._lastH10SwipeAt && nowSwipe - this._lastH10SwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        return;
+      }
+      this._lastH10SwipeAt = nowSwipe;
+      try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+      const delta = templeSwipeDelta(code) || 1;
+      this._moveH10Focus(delta);
+      return;
+    }
+
+    // ArrowDown x3 within 1.2s opens dev mode (only in idle, no H10 list)
     if (code === 'ArrowDown' || code === 'ArrowRight') {
       const now = Date.now();
       if (!this._devTapAt || now - this._devTapAt > 1200) {
@@ -612,7 +910,11 @@ export default {
         this._devTapCount = (this._devTapCount || 0) + 1;
       }
       this._devTapAt = now;
-      if (this._devTapCount >= 3 && this.data.connState === 'idle') {
+      if (
+        this._devTapCount >= 3 &&
+        this.data.connState === 'idle' &&
+        !(this.data.h10Devices || []).length
+      ) {
         this._devTapCount = 0;
         this.toggleDevMode();
       }
@@ -627,6 +929,11 @@ export default {
       const now = Date.now();
       if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
       this._lastEnterAt = now;
+      // Single temple click pairs the focused H10 when a list is present.
+      if ((this.data.h10Devices || []).length > 0 && this.data.selectPhase === 'none') {
+        this.pairSensor();
+        return;
+      }
       this._activatePrimary();
     }
   }
@@ -644,14 +951,26 @@ export default {
     <text class="subheading">{{subheading}}</text>
   </view>
 
-  <!-- Band 3: illustration canvas / HR reading — 84px
-       (pair/idle/searching states only; hidden during selection phases) -->
-  <view class="illustration-band" ink:if="{{selectPhase === 'none'}}">
+  <!-- Band 3: illustration / H10 list — pair states only -->
+  <view class="illustration-band" ink:if="{{selectPhase === 'none' && !showH10List}}">
     <canvas ink:if="{{showCanvas}}" id="sensorCanvas" class="sensor-canvas" width="120" height="80"></canvas>
     <view ink:if="{{illustrationDim}}" class="canvas-dim"></view>
     <view ink:if="{{showHr}}" class="hr-display">
       <text class="hr-value">{{hrText}}</text>
       <text class="hr-unit">bpm</text>
+    </view>
+  </view>
+
+  <!-- Nearby Polar H10 selectable list (multi-device) -->
+  <view class="h10-band" ink:if="{{selectPhase === 'none' && showH10List}}">
+    <text class="h10-scan-note">{{scanNote}}</text>
+    <view class="h10-list">
+      <view ink:for="{{h10Devices}}" ink:key="id" class="h10-row" bindtap="_selectH10Row" data-index="{{index}}">
+        <view class="h10-marker">
+          <view ink:if="{{h10FocusIdx === index}}" class="h10-marker-active"></view>
+        </view>
+        <text class="h10-label {{h10FocusIdx === index ? 'h10-label-active' : ''}}">{{item.label}}</text>
+      </view>
     </view>
   </view>
 
@@ -703,10 +1022,17 @@ export default {
     <text class="hint-text">{{selectHint}}</text>
   </view>
 
-  <!-- Band: connection status — 24px (always visible) -->
+  <!-- Band: connection status — always visible; identity + optional RSSI when connected -->
   <view class="status-row">
     <text class="status-glyph">{{statusGlyph}}</text>
     <text class="status-label">{{statusLabel}}</text>
+    <view class="rssi-meter" ink:if="{{showRssi}}">
+      <view class="rssi-ring rssi-ring-3 {{rssiRing3On ? 'rssi-on' : ''}}"></view>
+      <view class="rssi-ring rssi-ring-2 {{rssiRing2On ? 'rssi-on' : ''}}"></view>
+      <view class="rssi-ring rssi-ring-1 {{rssiRing1On ? 'rssi-on' : ''}}"></view>
+      <view class="rssi-dot"></view>
+    </view>
+    <text class="status-identity" ink:if="{{connectedIdentity}}">{{connectedIdentity}}</text>
   </view>
 
   <!-- Developer overlay (modal, hidden) -->
@@ -769,6 +1095,62 @@ export default {
   justify-content: center;
   position: relative;
   width: 100%;
+}
+
+/* Nearby H10 list (replaces illustration when devices detected / simulated) */
+.h10-band {
+  width: 100%;
+  min-height: 84px;
+  max-height: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.h10-scan-note {
+  font-size: 9px;
+  color: rgba(64,255,94,0.48);
+  text-align: center;
+  margin-bottom: 4px;
+}
+.h10-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  max-height: 100px;
+}
+.h10-row {
+  min-height: 28px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 2px 8px;
+  box-sizing: border-box;
+}
+.h10-marker {
+  width: 4px;
+  height: 16px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.h10-marker-active {
+  width: 4px;
+  height: 16px;
+  background-color: #40ff5e;
+  border-radius: 2px;
+}
+.h10-label {
+  margin-left: 10px;
+  font-size: 13px;
+  font-family: monospace;
+  color: rgba(64,255,94,0.48);
+}
+.h10-label-active {
+  font-size: 15px;
+  color: #40ff5e;
 }
 .sensor-canvas {
   width: 120px;
@@ -954,14 +1336,15 @@ export default {
   text-align: center;
 }
 
-/* Band: connection status — 24px (always visible) */
+/* Band: connection status — always visible */
 .status-row {
-  height: 24px;
+  min-height: 24px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 .status-glyph {
   font-size: 10px;
@@ -971,6 +1354,55 @@ export default {
   font-size: 10px;
   font-weight: 400;
   color: rgba(64,255,94,0.72);
+}
+.status-identity {
+  font-size: 10px;
+  font-family: monospace;
+  color: rgba(64,255,94,0.72);
+}
+
+/* Concentric Bluetooth/Wi‑Fi-style RSSI meter (shown only when RSSI available) */
+.rssi-meter {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.rssi-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(64,255,94,0.2);
+  box-sizing: border-box;
+}
+.rssi-ring.rssi-on {
+  border-color: #40ff5e;
+}
+.rssi-ring-1 {
+  width: 8px;
+  height: 8px;
+  left: 4px;
+  top: 4px;
+}
+.rssi-ring-2 {
+  width: 12px;
+  height: 12px;
+  left: 2px;
+  top: 2px;
+}
+.rssi-ring-3 {
+  width: 16px;
+  height: 16px;
+  left: 0;
+  top: 0;
+}
+.rssi-dot {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  left: 6.5px;
+  top: 6.5px;
+  border-radius: 50%;
+  background-color: #40ff5e;
 }
 
 /* Developer overlay — modal */
