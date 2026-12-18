@@ -598,8 +598,15 @@ export default {
   // --- Voice commands ---
 
   _onVoiceCmd(cmd) {
-    if (cmd === 'stop') this._handleEnter();
-    else if (cmd === 'retry') {
+    if (cmd === 'stop') {
+      // Voice bypasses two-stage temple/click confirm — stop immediately.
+      if (this.data.sessionPhase === 'ERROR') return;
+      if (this.data.sessionPhase === 'COOLDOWN' || this.data.sessionPhase === 'SUMMARY') {
+        return;
+      }
+      this._clearStopConfirm();
+      this.endSession();
+    } else if (cmd === 'retry') {
       if (this.data.sessionPhase === 'ERROR') this.retry();
     } else if (cmd === 'slower') this.slower();
     else if (cmd === 'faster') this.faster();
