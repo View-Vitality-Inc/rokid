@@ -62,6 +62,7 @@ export default {
 
   onLoad() {
     this._armedAt = Date.now();
+    this._ttsPending = false;
     var self = this;
     this._speech = createSpeechAdapter({
       onCommand: function (cmd) {
@@ -73,7 +74,7 @@ export default {
         }
       }
     });
-    this._speech.start();
+    // Defer ASR until after TTS so the mic does not fight the spoken summary.
 
     var app = getApp();
     var summary = (app && app.globalData && app.globalData.lastSummary) || {
@@ -84,6 +85,8 @@ export default {
       endRateBpm: null,
       pacedMs: null,
       durationMs: null,
+      protocolId: null,
+      rounds: null,
       reason: 'unknown',
       aborted: false
     };
@@ -113,24 +116,47 @@ export default {
 
     if (summary.aborted || summary.reason === 'display_off' || summary.reason === 'page_unload') {
       this.setData({ ttsStatus: '' });
+      this._kickSpeech();
       return;
     }
-    var tts = createTtsAdapter();
-    var speech = buildSummarySpeech(summary);
-    if (tts.available()) {
-      this.setData({ ttsStatus: 'Speaking summary\u2026' });
-      var self = this;
-      tts.speak(speech).then(function () {
-        self.setData({ ttsStatus: '' });
-      });
-    } else {
-      this.setData({ ttsStatus: 'TTS unavailable \u2014 text only' });
+
+    this._speakSessionSummary(summary);
+  },
+
+  /**
+   * Speak the wellness recap, then arm ASR for Again / Home.
+   * Guarded so a speech-builder throw never blanks the page silently.
+   */
+  _speakSessionSummary(summary) {
+    var self = this;
+    var finish = function () {
+      self._ttsPending = false;
+      self.setData({ ttsStatus: '' });
+      self._kickSpeech();
+    };
+    try {
+      var tts = createTtsAdapter();
+      var speech = buildSummarySpeech(summary);
+      if (tts.available()) {
+        this._ttsPending = true;
+        this.setData({ ttsStatus: 'Speaking summary\u2026' });
+        tts.speak(speech).then(finish, finish);
+      } else {
+        this.setData({ ttsStatus: 'TTS unavailable \u2014 text only' });
+        this._kickSpeech();
+      }
+    } catch (e) {
+      this.setData({ ttsStatus: '' });
+      this._kickSpeech();
     }
   },
 
   onShow() {
     this._armedAt = Date.now();
-    this._kickSpeech();
+    // Avoid kicking ASR while the session summary is still speaking.
+    if (!this._ttsPending) {
+      this._kickSpeech();
+    }
   },
 
   onHide() {

@@ -195,6 +195,10 @@ export class BoxPacer {
     this.holdInS = opts.holdInS;
     this.exhaleS = opts.exhaleS;
     this.holdOutS = opts.holdOutS;
+    /** @type {string|null} */
+    this.id = opts.id ?? null;
+    /** @type {number|null} */
+    this.rounds = opts.rounds ?? null;
 
     this.phase = 0;
     this.lastReason = 'BOX';
@@ -210,6 +214,17 @@ export class BoxPacer {
   /** Total cycle length in seconds. */
   cycleSeconds() {
     return this.inhaleS + this.holdInS + this.exhaleS + this.holdOutS;
+  }
+
+  /**
+   * Breaths per minute for this fixed cycle.
+   * Exposed as a property so SessionOrchestrator can read `pacer.rateBpm`
+   * the same way it does for AdaptivePacer (BoxPacer previously had none —
+   * summary TTS crashed on `.toFixed` of undefined).
+   */
+  get rateBpm() {
+    const cycle = this.cycleSeconds();
+    return cycle > 0 ? 60 / cycle : 0;
   }
 
   inhaleSeconds() {

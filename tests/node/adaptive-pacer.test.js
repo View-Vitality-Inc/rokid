@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AdaptivePacer, clampRate } from '../../agent/lib/adaptive-pacer.js';
+import { AdaptivePacer, BoxPacer, clampRate } from '../../agent/lib/adaptive-pacer.js';
 
 describe('clampRate', () => {
   it('clamps and snaps to 0.5 steps', () => {
@@ -69,5 +69,21 @@ describe('AdaptivePacer', () => {
     });
     assert.equal(e.reason, 'HR_UP_HRV_DOWN');
     assert.equal(e.to, 5.5);
+  });
+});
+
+describe('BoxPacer', () => {
+  it('exposes rateBpm matching snapshot (summary TTS contract)', () => {
+    const p = new BoxPacer({
+      id: '4-4-4-4',
+      inhaleS: 4,
+      holdInS: 4,
+      exhaleS: 4,
+      holdOutS: 4,
+      rounds: 3,
+    });
+    assert.equal(p.rateBpm, 60 / 16);
+    assert.equal(p.snapshot().rateBpm, p.rateBpm);
+    assert.equal(p.id, '4-4-4-4');
   });
 });
