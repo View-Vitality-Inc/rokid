@@ -7,8 +7,12 @@ import {
   detectWebAudioFeatures,
   fillOceanNoise,
   formatAudioDebugLines,
+  GAIN_HOLD_IN,
+  GAIN_HOLD_OUT,
+  HOLD_IN_DROP_MS,
   planSwellRamps,
   probeLiveAudioContext,
+  sealNoiseLoop,
   swellShapeForPhase,
 } from '../../agent/lib/audio-engine.js';
 import { BreathPhase, BreathTimeline, createBreathClock } from '../../agent/lib/breath-timeline.js';
@@ -222,16 +226,23 @@ describe('probeLiveAudioContext', () => {
 });
 
 describe('planSwellRamps', () => {
-  it('raises and brightens on inhale, holds steady, falls and darkens on exhale', () => {
+  it('raises on inhale, drops on the inhale hold, falls on exhale, and whooshes on the exhale hold', () => {
     const inhale = swellShapeForPhase(BreathPhase.INHALE);
     const hold = swellShapeForPhase(BreathPhase.HOLD_IN);
     const exhale = swellShapeForPhase(BreathPhase.EXHALE);
+    const holdOut = swellShapeForPhase(BreathPhase.HOLD_OUT);
     assert.ok(inhale.gain1 > inhale.gain0);
     assert.ok(inhale.cutoff1 > inhale.cutoff0);
     assert.equal(hold.gain0, hold.gain1);
+    assert.equal(hold.gain0, GAIN_HOLD_IN);
+    assert.ok(hold.gain0 < inhale.gain1);
     assert.equal(hold.cutoff0, hold.cutoff1);
     assert.ok(exhale.gain1 < exhale.gain0);
     assert.ok(exhale.cutoff1 < exhale.cutoff0);
+    assert.equal(holdOut.gain0, holdOut.gain1);
+    assert.equal(holdOut.gain0, GAIN_HOLD_OUT);
+    assert.ok(holdOut.gain0 > inhale.gain0);
+    assert.ok(holdOut.gain0 < hold.gain0);
 
     const segs = [
       { phase: 'INHALE', start: 0, end: 4000, rateBpm: 6 },
@@ -245,15 +256,28 @@ describe('planSwellRamps', () => {
     assert.ok(plan[0].gainTo > plan[0].gainFrom);
     assert.ok(plan[0].cutoffTo > plan[0].cutoffFrom);
 
+    const dropPlan = planSwellRamps(segs, 4000, 4000 + HOLD_IN_DROP_MS);
+    assert.equal(dropPlan[0].phase, 'HOLD_IN');
+    assert.ok(dropPlan[0].gainFrom > dropPlan[0].gainTo);
+    assert.equal(dropPlan[0].gainTo, GAIN_HOLD_IN);
+
     const holdPlan = planSwellRamps(segs, 5000, 6500);
     assert.equal(holdPlan[0].phase, 'HOLD_IN');
     assert.equal(holdPlan[0].gainFrom, holdPlan[0].gainTo);
+    assert.equal(holdPlan[0].gainFrom, GAIN_HOLD_IN);
     assert.equal(holdPlan[0].cutoffFrom, holdPlan[0].cutoffTo);
 
     const exPlan = planSwellRamps(segs, 8000, 9500);
     assert.equal(exPlan[0].phase, 'EXHALE');
+    assert.equal(exPlan[0].gainFrom, GAIN_HOLD_IN);
     assert.ok(exPlan[0].gainTo < exPlan[0].gainFrom);
     assert.ok(exPlan[0].cutoffTo < exPlan[0].cutoffFrom);
+
+    const holdOutPlan = planSwellRamps(segs, 12500, 14000);
+    assert.equal(holdOutPlan[0].phase, 'HOLD_OUT');
+    assert.equal(holdOutPlan[0].gainFrom, GAIN_HOLD_OUT);
+    assert.equal(holdOutPlan[0].gainTo, GAIN_HOLD_OUT);
+    assert.ok(holdOutPlan[0].gainFrom < GAIN_HOLD_IN);
   });
 
   it('only includes segments inside the lookahead window', () => {
@@ -294,6 +318,17 @@ describe('fillOceanNoise', () => {
     }
     assert.ok(energy > 0);
     assert.ok(max - min > 1e-6);
+  });
+
+  it('seals the looping swell buffer so the seam matches', () => {
+    const buf = new Float32Array(2048);
+    fillOceanNoise(buf);
+    assert.ok(Math.abs(buf[0] - buf[buf.length - 1]) < 1e-6);
+    const copy = Float32Array.from(buf);
+    copy[0] = 0.4;
+    copy[copy.length - 1] = -0.4;
+    sealNoiseLoop(copy);
+    assert.equal(copy[0], copy[copy.length - 1]);
   });
 });
 
@@ -344,6 +379,23 @@ describe('AudioEngine', () => {
     assert.ok(engine._filter.frequency.events.some((e) => e.type === 'ramp'));
   });
 
+  it('does not cancel the running swell ramp when the lookahead window grows', async () => {
+    const engine = makeEngine();
+    await engine.start();
+    const pacer = new AdaptivePacer();
+    const tl = new BreathTimeline({ generator: pacer, rateBpm: 6 });
+    tl.start(0);
+    let nowMs = 0;
+    engine.followSession({ phase: 'PACED', timeline: tl }, () => nowMs);
+    const cancelsAfterStart = engine._swellGain.gain.events.filter((e) => e.type === 'cancel').length;
+    nowMs = 2600;
+    engine.ctx.currentTime = 2.6;
+    engine.tick();
+    const cancelsAfterLookahead = engine._swellGain.gain.events.filter((e) => e.type === 'cancel').length;
+    assert.equal(cancelsAfterLookahead, cancelsAfterStart);
+    assert.ok(engine.scheduled.some((s) => s.phase === 'INHALE'));
+  });
+
   it('reschedules future ramps after a rate change at the next inhale', async () => {
     const engine = makeEngine();
     await engine.start();
@@ -389,5 +441,9 @@ describe('AudioEngine', () => {
     const plan = planSwellRamps(tl.segments, 4500, 6000);
     assert.equal(plan[0].phase, 'HOLD_IN');
     assert.equal(plan[0].gainFrom, plan[0].gainTo);
+    assert.equal(plan[0].gainFrom, GAIN_HOLD_IN);
+    const holdOut = planSwellRamps(tl.segments, 12500, 14000);
+    assert.equal(holdOut[0].phase, 'HOLD_OUT');
+    assert.equal(holdOut[0].gainFrom, GAIN_HOLD_OUT);
   });
 });
