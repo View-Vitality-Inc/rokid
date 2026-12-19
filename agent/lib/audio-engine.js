@@ -30,11 +30,21 @@ export const NOISE_LOOP_SECONDS = 2;
 
 const GAIN_QUIET = 0.035;
 const GAIN_FULL = 0.2;
+/** Post-inhale hold. Lower than the inhale peak so the hold is not stuck loud. */
+export const GAIN_HOLD_IN = 0.09;
+/** Post-exhale hold whoosh. Audible, and slightly quieter than the inhale hold. */
+export const GAIN_HOLD_OUT = 0.058;
+/** How long the post-inhale hold takes to drop off the inhale peak. */
+export const HOLD_IN_DROP_MS = 400;
 const CUTOFF_DARK_HZ = 280;
 const CUTOFF_BRIGHT_HZ = 1500;
+const CUTOFF_HOLD_IN_HZ = 820;
+const CUTOFF_HOLD_OUT_HZ = 500;
 const TONE_HZ = 174;
 const TONE_GAIN = 0.012;
 const TIME_EPS_MS = 1e-3;
+/** Crossfade at the looping noise seam so the 2 s swell buffer does not click. */
+const NOISE_LOOP_FADE_SAMPLES_RATIO = 0.02;
 
 /** Ocean Drift pad partials — detuned, no pulse. */
 const OCEAN_DRONE_HZ = 55;
@@ -148,42 +158,62 @@ export function probeLiveAudioContext(ctx) {
 
 /**
  * Target gain and low-pass cutoff at the start and end of a breath phase.
- * Inhale rises and brightens; holds stay; exhale falls and darkens.
+ * Inhale rises and brightens. The post-inhale hold drops off the peak and
+ * stays lower. Exhale falls and darkens. The post-exhale hold keeps a low
+ * whoosh, slightly quieter than the inhale hold.
+ *
+ * Neighbor phases can change the start/end so a hold does not jump.
  *
  * @param {string} phase
+ * @param {{ prevPhase?: string | null, nextPhase?: string | null }} [neighbors]
  * @returns {{ gain0: number, gain1: number, cutoff0: number, cutoff1: number }}
  */
-export function swellShapeForPhase(phase) {
+export function swellShapeForPhase(phase, neighbors = {}) {
+  const prevPhase = neighbors?.prevPhase || null;
+  const nextPhase = neighbors?.nextPhase || null;
   if (phase === BreathPhase.INHALE) {
+    const fromHoldOut = prevPhase === BreathPhase.HOLD_OUT;
     return {
-      gain0: GAIN_QUIET,
+      gain0: fromHoldOut ? GAIN_HOLD_OUT : GAIN_QUIET,
       gain1: GAIN_FULL,
-      cutoff0: CUTOFF_DARK_HZ,
+      cutoff0: fromHoldOut ? CUTOFF_HOLD_OUT_HZ : CUTOFF_DARK_HZ,
       cutoff1: CUTOFF_BRIGHT_HZ,
     };
   }
   if (phase === BreathPhase.HOLD_IN) {
     return {
-      gain0: GAIN_FULL,
-      gain1: GAIN_FULL,
-      cutoff0: CUTOFF_BRIGHT_HZ,
-      cutoff1: CUTOFF_BRIGHT_HZ,
+      gain0: GAIN_HOLD_IN,
+      gain1: GAIN_HOLD_IN,
+      cutoff0: CUTOFF_HOLD_IN_HZ,
+      cutoff1: CUTOFF_HOLD_IN_HZ,
     };
   }
   if (phase === BreathPhase.EXHALE) {
+    const fromHoldIn = prevPhase === BreathPhase.HOLD_IN;
+    const toHoldOut = nextPhase === BreathPhase.HOLD_OUT;
     return {
-      gain0: GAIN_FULL,
-      gain1: GAIN_QUIET,
-      cutoff0: CUTOFF_BRIGHT_HZ,
-      cutoff1: CUTOFF_DARK_HZ,
+      gain0: fromHoldIn ? GAIN_HOLD_IN : GAIN_FULL,
+      gain1: toHoldOut ? GAIN_HOLD_OUT : GAIN_QUIET,
+      cutoff0: fromHoldIn ? CUTOFF_HOLD_IN_HZ : CUTOFF_BRIGHT_HZ,
+      cutoff1: toHoldOut ? CUTOFF_HOLD_OUT_HZ : CUTOFF_DARK_HZ,
     };
   }
   return {
-    gain0: GAIN_QUIET,
-    gain1: GAIN_QUIET,
-    cutoff0: CUTOFF_DARK_HZ,
-    cutoff1: CUTOFF_DARK_HZ,
+    gain0: GAIN_HOLD_OUT,
+    gain1: GAIN_HOLD_OUT,
+    cutoff0: CUTOFF_HOLD_OUT_HZ,
+    cutoff1: CUTOFF_HOLD_OUT_HZ,
   };
+}
+
+/**
+ * HOLD_IN drop window. Short holds still fall, then the rest stays at the hold level.
+ * @param {{ start: number, end: number }} seg
+ */
+function holdInDropEndMs(seg) {
+  const dur = seg.end - seg.start;
+  const dropMs = Math.min(HOLD_IN_DROP_MS, Math.max(40, dur * 0.35));
+  return Math.min(seg.end, seg.start + dropMs);
 }
 
 function lerp(a, b, t) {
@@ -220,27 +250,79 @@ export function planSwellRamps(segments, fromMs, untilMs) {
   if (!Array.isArray(segments) || !Number.isFinite(fromMs) || !Number.isFinite(untilMs)) {
     return out;
   }
-  for (const seg of segments) {
-    if (!seg || !(seg.end > seg.start)) continue;
-    if (seg.end <= fromMs + TIME_EPS_MS) continue;
-    if (seg.start >= untilMs - TIME_EPS_MS) continue;
-    const shape = swellShapeForPhase(seg.phase);
-    const dur = seg.end - seg.start;
-    const rampFromMs = Math.max(fromMs, seg.start);
-    const progress = clamp01((rampFromMs - seg.start) / dur);
+  const pushStep = (seg, startMs, endMs, shape, keySuffix) => {
+    if (!(endMs > startMs)) return;
+    if (endMs <= fromMs + TIME_EPS_MS) return;
+    if (startMs >= untilMs - TIME_EPS_MS) return;
+    const dur = endMs - startMs;
+    const rampFromMs = Math.max(fromMs, startMs);
+    const progress = clamp01((rampFromMs - startMs) / dur);
     out.push({
-      key: `${seg.start}:${seg.end}:${seg.phase}:${seg.rateBpm ?? ''}`,
+      key: `${startMs}:${endMs}:${seg.phase}:${seg.rateBpm ?? ''}${keySuffix || ''}`,
       phase: seg.phase,
-      startMs: seg.start,
-      endMs: seg.end,
+      startMs,
+      endMs,
       rampFromMs,
       gainFrom: lerp(shape.gain0, shape.gain1, progress),
       gainTo: shape.gain1,
       cutoffFrom: lerp(shape.cutoff0, shape.cutoff1, progress),
       cutoffTo: shape.cutoff1,
     });
+  };
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg || !(seg.end > seg.start)) continue;
+    const prevPhase = i > 0 ? segments[i - 1]?.phase : null;
+    const nextPhase = i + 1 < segments.length ? segments[i + 1]?.phase : null;
+    if (seg.phase === BreathPhase.HOLD_IN) {
+      const dropEnd = holdInDropEndMs(seg);
+      pushStep(
+        seg,
+        seg.start,
+        dropEnd,
+        {
+          gain0: GAIN_FULL,
+          gain1: GAIN_HOLD_IN,
+          cutoff0: CUTOFF_BRIGHT_HZ,
+          cutoff1: CUTOFF_HOLD_IN_HZ,
+        },
+        ':drop',
+      );
+      pushStep(
+        seg,
+        dropEnd,
+        seg.end,
+        swellShapeForPhase(BreathPhase.HOLD_IN),
+        ':hold',
+      );
+      continue;
+    }
+    pushStep(
+      seg,
+      seg.start,
+      seg.end,
+      swellShapeForPhase(seg.phase, { prevPhase, nextPhase }),
+    );
   }
   return out;
+}
+
+/**
+ * Crossfade the tail of a looping buffer into its head so the seam does not click.
+ * @param {Float32Array} channel
+ */
+export function sealNoiseLoop(channel) {
+  if (!channel || channel.length < 8) return channel;
+  const fade = Math.max(4, Math.min(Math.floor(channel.length * NOISE_LOOP_FADE_SAMPLES_RATIO), Math.floor(channel.length / 4)));
+  const n = channel.length;
+  for (let i = 0; i < fade; i++) {
+    const t = i / fade;
+    const tail = n - fade + i;
+    channel[tail] = channel[tail] * (1 - t) + channel[i] * t;
+  }
+  channel[n - 1] = channel[0];
+  return channel;
 }
 
 /**
@@ -268,6 +350,7 @@ export function fillOceanNoise(channel, rand = Math.random) {
     b6 = white * 0.115926;
     channel[i] = pink * 0.11;
   }
+  sealNoiseLoop(channel);
 }
 
 /**
@@ -322,6 +405,24 @@ function paramSet(param, value, time) {
     if (typeof param.cancelScheduledValues === 'function') {
       param.cancelScheduledValues(time);
     }
+    if (typeof param.setValueAtTime === 'function') {
+      param.setValueAtTime(value, time);
+    } else {
+      param.value = value;
+    }
+  } catch {
+    try {
+      param.value = value;
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** Set a value without cancelling automation that is already running. */
+function paramAnchor(param, value, time) {
+  if (!param) return;
+  try {
     if (typeof param.setValueAtTime === 'function') {
       param.setValueAtTime(value, time);
     } else {
@@ -1058,16 +1159,31 @@ export class AudioEngine {
     const segments = this._timeline.segments || [];
     const plan = planSwellRamps(segments, nowMs, nowMs + this.lookaheadMs);
     const windowKey = plan.map((p) => p.key).join('|');
+    const planKeys = new Set(plan.map((p) => p.key));
 
-    if (windowKey !== this._windowKey) {
+    // A lookahead window change is normal as the next phase comes into view.
+    // Cancelling the running gain/filter ramp on every such change clicks.
+    // Only rewrite automation when a still-live scheduled step disappeared,
+    // which is what a rate change does to future segments.
+    let rewritten = false;
+    for (const key of this._scheduledKeys) {
+      if (planKeys.has(key)) continue;
+      const prev = this.scheduled.find((s) => s.key === key);
+      if (prev && Number.isFinite(prev.endMs) && prev.endMs > nowMs + TIME_EPS_MS) {
+        rewritten = true;
+        break;
+      }
+    }
+
+    if (rewritten) {
       const audioNow = this.ctx.currentTime;
       const gainNow = this._valueAtPlan(plan, nowMs, 'gain');
       const cutoffNow = this._valueAtPlan(plan, nowMs, 'cutoff');
       paramSet(this._swellGain.gain, gainNow, audioNow);
       if (this._filter?.frequency) paramSet(this._filter.frequency, cutoffNow, audioNow);
       this._scheduledKeys = new Set();
-      this._windowKey = windowKey;
     }
+    this._windowKey = windowKey;
 
     for (const step of plan) {
       if (this._scheduledKeys.has(step.key)) continue;
@@ -1180,10 +1296,12 @@ export class AudioEngine {
   _applyRamp(step) {
     const t0 = Math.max(this.ctx.currentTime, this.audioTimeForClockMs(step.rampFromMs));
     const t1 = Math.max(t0 + 0.001, this.audioTimeForClockMs(step.endMs));
-    paramSet(this._swellGain.gain, step.gainFrom, t0);
+    // Anchor the step without cancelScheduledValues. Cancelling at the phase
+    // boundary cuts the ramp that is still arriving there and clicks.
+    paramAnchor(this._swellGain.gain, step.gainFrom, t0);
     paramRamp(this._swellGain.gain, step.gainTo, t1);
     if (this._filter?.frequency) {
-      paramSet(this._filter.frequency, step.cutoffFrom, t0);
+      paramAnchor(this._filter.frequency, step.cutoffFrom, t0);
       paramRamp(this._filter.frequency, step.cutoffTo, t1);
     }
     this.scheduled.push({
