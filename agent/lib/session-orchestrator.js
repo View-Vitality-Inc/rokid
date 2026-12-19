@@ -8,6 +8,11 @@ import {
   RR_WINDOW_MS,
 } from './constants.js';
 import { AdaptivePacer, BoxPacer } from './adaptive-pacer.js';
+import {
+  BreathPhase,
+  BreathTimeline,
+  labelForBreathPhase,
+} from './breath-timeline.js';
 import { RrBuffer } from './rr-clean.js';
 import { computeRmssd, rmssdTrend } from './hrv-rmssd.js';
 
@@ -76,6 +81,9 @@ export class SessionOrchestrator {
     this._unsubState = null;
     this._ended = false;
     this.summary = null;
+    /** @type {import('./breath-timeline.js').BreathTimeline|null} */
+    this.timeline = null;
+    this._queuedRateBpm = null;
   }
 
   async start() {
@@ -144,18 +152,34 @@ export class SessionOrchestrator {
   /**
    * Headless clock advance for CLI / tests (no wall timers).
    * Caller must advance the shared `now()` clock by `dtMs` before or via clock.advance.
-   * This method advances pacer phase, steps the source, then evaluates phase/adapt using `now()`.
+   * Breath phase is read from the timeline at `now()` — dt is not added into the pacer.
    * @param {number} dtMs
    */
   advance(dtMs) {
     if (this._ended) return this.snapshot();
-    this._tickPacer(dtMs / 1000);
+    this._syncBreathFromClock();
     if (typeof this.source.step === 'function') {
       this.source.step(dtMs);
     }
     const t = this.now();
     this._maybeAdvancePhase(t);
     this._maybeAdapt(t);
+    this._syncBreathFromClock();
+    this._emit();
+    return this.snapshot();
+  }
+
+  /**
+   * Live logic tick: read the session clock and refresh breath state.
+   * Does not drive the pacer by accumulating dt.
+   */
+  pulse() {
+    if (this._ended) return this.snapshot();
+    this._syncBreathFromClock();
+    const t = this.now();
+    this._maybeAdvancePhase(t);
+    this._maybeAdapt(t);
+    this._syncBreathFromClock();
     this._emit();
     return this.snapshot();
   }
@@ -182,7 +206,7 @@ export class SessionOrchestrator {
     const { rmssd, lnRmssd } = computeRmssd(rr);
     const pacerSnap =
       this.phase === SessionPhase.PACED || this.phase === SessionPhase.COOLDOWN
-        ? this.pacer.snapshot()
+        ? this._pacerSnapFromTimeline(t)
         : {
             phase: 0,
             rateBpm: DEFAULT_RATE_BPM,
@@ -239,6 +263,8 @@ export class SessionOrchestrator {
     this._userIntent = null;
     this._ended = false;
     this.summary = null;
+    this.timeline = null;
+    this._queuedRateBpm = null;
   }
 
   _onSample(sample) {
@@ -255,14 +281,69 @@ export class SessionOrchestrator {
       if (rmssd != null) this._baselineRmssdSamples.push(rmssd);
     }
 
+    this._syncBreathFromClock();
     this._maybeAdvancePhase(t);
     this._emit();
   }
 
-  _tickPacer(dtSec) {
-    if (this.phase === SessionPhase.PACED || this.phase === SessionPhase.COOLDOWN) {
-      this.pacer.tick(dtSec);
+  /**
+   * Legacy entry used by older session ticks. dt is ignored; phase comes from
+   * the clock so late timers cannot drift the breath.
+   * @param {number} [_dtSec]
+   */
+  _tickPacer(_dtSec) {
+    this._syncBreathFromClock();
+  }
+
+  /**
+   * Read breath state from the timeline at `now()`. Never adds dt.
+   */
+  _syncBreathFromClock() {
+    if (this.phase !== SessionPhase.PACED && this.phase !== SessionPhase.COOLDOWN) {
+      return;
     }
+    if (!this.timeline) return;
+    const t = this.now();
+    this.timeline.ensureLookahead(t);
+    const at = this.timeline.at(t);
+    this.pacer.phase = this.timeline.phaseFraction(t);
+    if (!this.protocol && Number.isFinite(at.rateBpm)) {
+      this.pacer.rateBpm = at.rateBpm;
+    }
+  }
+
+  /**
+   * Pacer-shaped snapshot derived from timeline.at(now).
+   * @param {number} t
+   */
+  _pacerSnapFromTimeline(t) {
+    if (!this.timeline) {
+      return this.pacer.snapshot();
+    }
+    const at = this.timeline.at(t);
+    const timing = this.timeline.cycleTiming(t);
+    const inhaling = at.phase === BreathPhase.INHALE;
+    const holdingIn = at.phase === BreathPhase.HOLD_IN;
+    const exhaling = at.phase === BreathPhase.EXHALE;
+    const holdingOut = at.phase === BreathPhase.HOLD_OUT;
+    return {
+      phase: this.timeline.phaseFraction(t),
+      rateBpm: at.rateBpm,
+      label: labelForBreathPhase(at.phase),
+      inhaling,
+      holdingIn,
+      exhaling,
+      holdingOut,
+      inhaleS: timing.inhaleS,
+      exhaleS: timing.exhaleS,
+      holdInS: timing.holdInS,
+      holdOutS: timing.holdOutS,
+      lastReason: this.pacer.lastReason,
+      progress: at.progress,
+      secondsLeft: at.secondsLeft,
+      cycleIndex: at.cycleIndex,
+      breathPhase: at.phase,
+    };
   }
 
   /**
@@ -293,11 +374,18 @@ export class SessionOrchestrator {
     } else {
       this.pacer.reset(DEFAULT_RATE_BPM);
     }
-    // Wire mock RSA to live pacer phase when source supports it
+    this.timeline = new BreathTimeline({
+      generator: this.pacer,
+      rateBpm: this.pacer.rateBpm,
+    });
+    this.timeline.start(t);
+    this._queuedRateBpm = null;
+    this._syncBreathFromClock();
+    // Wire mock RSA to live timeline phase when source supports it
     if ('getPacerPhase' in this.source) {
       this.source.getPacerPhase = () =>
         this.phase === SessionPhase.PACED || this.phase === SessionPhase.COOLDOWN
-          ? this.pacer.snapshot()
+          ? this._pacerSnapFromTimeline(this.now())
           : null;
     }
   }
@@ -332,7 +420,13 @@ export class SessionOrchestrator {
     if (t - this._lastAdaptAt < this.adaptTickMs) return;
     this._lastAdaptAt = t;
     const { rmssd } = computeRmssd(this.rrBuffer.values());
-    this.pacer.adapt({
+    const appliedRate =
+      this.timeline != null ? this.timeline.at(t).rateBpm : this.pacer.rateBpm;
+    // Decide against the rate currently being breathed, not a queued future rate.
+    if (!this.protocol && Number.isFinite(appliedRate)) {
+      this.pacer.rateBpm = appliedRate;
+    }
+    const entry = this.pacer.adapt({
       t,
       hrBpm: this.lastSample?.hrBpm ?? null,
       baselineHr: this.baselineHr,
@@ -341,6 +435,17 @@ export class SessionOrchestrator {
       userIntent: this._userIntent,
     });
     this._userIntent = null;
+    // Keep the 15 s decision cadence; apply the new rate only at the next inhale.
+    if (
+      this.timeline &&
+      entry &&
+      Number.isFinite(entry.to) &&
+      entry.to !== appliedRate
+    ) {
+      this.timeline.queueRate(entry.to, t);
+      this._queuedRateBpm = entry.to;
+    }
+    this._syncBreathFromClock();
   }
 
   /**
