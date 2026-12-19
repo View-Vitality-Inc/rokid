@@ -54,7 +54,9 @@ import { exitAgent } from '../../adapters/exit-agent.js';
 import {
   extractKeyCode,
   formatSessionDebugLines,
+  cycleSessionCtrlFocus,
   isTempleSwipeCode,
+  templeSwipeDelta,
   TEMPLE_SWIPE_DEBOUNCE_MS
 } from '../../lib/hardware-debug.js';
 
@@ -113,6 +115,7 @@ export default {
     voiceChip: 'VOICE ON',
     musicChip: 'MUSIC',
     eyesClosed: false,
+    ctrlFocus: '',
     showHud: true,
     eyesGlyph: '\u25CB',
     eyesOpacity: EYES_CLOSED_OPACITY
@@ -742,6 +745,10 @@ export default {
     if (this.data.sessionPhase === 'COOLDOWN' || this.data.sessionPhase === 'SUMMARY') {
       return;
     }
+    if (this.data.ctrlFocus && this.data.showHud) {
+      this._activateCtrlFocus();
+      return;
+    }
     const now = Date.now();
     if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
     this._lastEnterAt = now;
@@ -890,7 +897,7 @@ export default {
 
   setEyesClosed(on) {
     const next = Boolean(on);
-    this.setData({ eyesClosed: next, showHud: !next });
+    this.setData({ eyesClosed: next, showHud: !next, ctrlFocus: next ? '' : this.data.ctrlFocus });
     if (next) {
       this._stopRaf();
       if (this._orch && (this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN')) {
@@ -909,6 +916,12 @@ export default {
   toggleEyesClosed() {
     this._kickSpeech();
     this.setEyesClosed(!this.data.eyesClosed);
+  },
+
+  _activateCtrlFocus() {
+    if (this.data.ctrlFocus === 'voice') this.toggleVoice();
+    else if (this.data.ctrlFocus === 'music') this.toggleMusic();
+    else if (this.data.ctrlFocus === 'eyes') this.toggleEyesClosed();
   },
 
   exitEyesClosed() {
@@ -981,7 +994,7 @@ export default {
 
     if (code === 'Backspace' || code === 'GlobalHook') return;
 
-    // Temple swipe toggles dev overlay
+    // Forward swipe cycles session chip focus. Back swipe toggles the debug overlay.
     if (isTempleSwipeCode(code)) {
       const now = Date.now();
       if (this._lastSwipeAt && now - this._lastSwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
@@ -998,7 +1011,14 @@ export default {
       } catch (e) {
         /* ignore */
       }
-      this.toggleDevOverlay();
+      const delta = templeSwipeDelta(code);
+      if (delta < 0) {
+        this.toggleDevOverlay();
+        return;
+      }
+      if (!this.data.eyesClosed) {
+        this.setData({ ctrlFocus: cycleSessionCtrlFocus(this.data.ctrlFocus) });
+      }
       return;
     }
 
@@ -1112,13 +1132,13 @@ export default {
 
   <!-- Session controls: tap fallbacks for voice / music / eyes-closed -->
   <view class="ctrl-row" ink:if="{{showHud}}">
-    <view class="ctrl-chip" bindtap="toggleVoice">
+    <view class="ctrl-chip {{ctrlFocus === 'voice' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleVoice">
       <text class="ctrl-chip-text">{{voiceChip}}</text>
     </view>
-    <view class="ctrl-chip" bindtap="toggleMusic">
+    <view class="ctrl-chip {{ctrlFocus === 'music' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleMusic">
       <text class="ctrl-chip-text">{{musicChip}}</text>
     </view>
-    <view class="ctrl-chip" bindtap="toggleEyesClosed">
+    <view class="ctrl-chip {{ctrlFocus === 'eyes' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleEyesClosed">
       <text class="ctrl-chip-text">EYES</text>
     </view>
   </view>
@@ -1364,6 +1384,10 @@ export default {
   font-size: 9px;
   font-weight: 500;
   color: rgba(64,255,94,0.72);
+}
+.ctrl-chip-focus {
+  border-color: rgba(64,255,94,0.95);
+  background-color: rgba(64,255,94,0.16);
 }
 
 /* Band 6: primary button */

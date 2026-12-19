@@ -15,7 +15,7 @@ These are **assumptions**, not device-proven facts. Mark each cell after glasses
 | Hide / blur (host) | Previously assumed timers continue — **bug**. Now abort on `onHide` | Code fixed; device **UNVERIFIED** |
 | Re-open after unload | Fresh session; no stale `lastSummary` unless saved | Logic OK; device **UNVERIFIED** |
 | 1-finger double-tap Back | `Backspace` unintercepted → host back; abort via onHide/onUnload (no TTS) | Code intent; device **UNVERIFIED** |
-| Temple swipe | **Connect:** cycle focus demo|pair|dbg + Enter activates; **Session:** swipe toggles DBG. Not Back/GlobalHook | Implemented; device **UNVERIFIED** |
+| Temple swipe | **Connect:** cycle focus demo|pair|dbg + Enter activates; **Session:** forward swipe cycles chip focus; back swipe toggles DBG. Not Back/GlobalHook | Implemented; device **UNVERIFIED** |
 
 ## Display dim / focus (risk from plan §8)
 

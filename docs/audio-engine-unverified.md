@@ -14,13 +14,14 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - Swell gain and low-pass cutoff ramps are planned from `BreathTimeline` segment start/end times and placed on the audio clock about 1.5 s ahead.
 - Inhale rises to the peak. The post-inhale hold drops to a lower level and stays there. Exhale falls. The post-exhale hold keeps a low whoosh, slightly quieter than the inhale hold.
 - The generated swell noise loop is crossfaded at the seam so the 2 s buffer does not click when it repeats.
+- The noise buffer is filled once and looped. Swell ramps stay on the audio clock. The scheduler no longer cancels the running gain ramp just because the next phase entered the lookahead window.
 - Cadence cues never call live `speak()`. Summary lines still use `tts-adapter.js` / `speak()`.
 - Cue playback fallback: `synthesize` + `decodeAudioData` + `start(when)` → timed `SpeechAudioPlayer.play()` → no voice (swell and visuals still run).
 - Cue lead time is a **PLACEHOLDER** (`PLACEHOLDER_CUE_LEAD_MS` = 200), not a glasses measurement. Call `setMeasuredCueLeadMs()` after a device reading.
 - Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded.
 - Catalog choice is stored locally. Music buttons appear only on the music screen after rounds. That screen lists ocean, rain, piano, and none as selectable buttons. Temple swipe moves focus and wraps at both ends; voice `ocean` / `rain` / `piano` / `none` selects that option and starts the session. Prefixed phrases (`music ocean`, `music rain`, `music piano`, `music off`) still work on protocol and rounds.
 - Ocean Drift is generated from detuned sine partials, a high-pass, and a low-pass whose sweep continues from the live cutoff. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
-- Session voice: `voice off`, `voice on`, `music off`, `eyes closed`. Each is confirmed with a soft Web Audio tick, not speech. Tap chips keep the same actions.
+- Session voice: `voice off`, `voice on`, `music off`, `eyes closed`. Each is confirmed with a soft Web Audio tick, not speech. Tap chips keep the same actions. Forward temple swipe cycles focus across voice, music, and eyes; Enter activates the focused chip. Back temple swipe still opens the debug overlay.
 - Eyes-closed HUD is one small phase glyph at about 40% opacity. The breath timeline is unchanged.
 - Voice on/off, music choice, and bus volumes persist in local storage (`breath-coach.voiceOn`, `breath-coach.musicChoice`, `breath-coach.volumes`).
 - Temple-swipe DBG overlay lists scheduled cue boundary vs observed audio start, plus rolling mean and max start skew. Observation is software-only (analyser onset, audio-clock `when`, or SpeechAudioPlayer `play()`). Under 50 ms is a **device goal**, not a result from this agent.

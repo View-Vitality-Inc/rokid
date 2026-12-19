@@ -4,6 +4,7 @@ import { createBluetoothAdapter } from '../../agent/adapters/bluetooth-adapter.j
 import {
   collectBleDiagnostics,
   cycleConnectFocus,
+  cycleSessionCtrlFocus,
   extractKeyCode,
   formatBleDiagLines,
   formatSessionDebugLines,
@@ -72,6 +73,13 @@ describe('hardware-debug diagnostics', () => {
     assert.equal(templeSwipeDelta('ArrowDown'), 1);
     assert.equal(templeSwipeDelta('ArrowUp'), -1);
     assert.equal(templeSwipeDelta('Enter'), 0);
+  });
+
+  it('cycles session chip focus and returns to none for stop', () => {
+    assert.equal(cycleSessionCtrlFocus(''), 'voice');
+    assert.equal(cycleSessionCtrlFocus('voice'), 'music');
+    assert.equal(cycleSessionCtrlFocus('music'), 'eyes');
+    assert.equal(cycleSessionCtrlFocus('eyes'), '');
   });
 
   it('formats session debug counters', () => {
