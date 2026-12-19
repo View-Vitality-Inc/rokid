@@ -36,6 +36,13 @@ import {
   upsertH10ScanHit,
   POLAR_H10_DISPLAY_NAME
 } from '../../lib/polar-h10-pairing.js';
+import {
+  MUSIC_CHOICES,
+  loadMusicChoice,
+  musicChoiceMeta,
+  saveMusicChoice
+} from '../../lib/music-catalog.js';
+import { createStorageAdapter } from '../../adapters/storage-adapter.js';
 
 const STATUS_MAP = {
   idle:      { glyph: '\u25CB', label: 'Awaiting connection',         luminance: '48' },
@@ -121,7 +128,10 @@ export default {
     rssiBars: 0,
     rssiRing1On: false,
     rssiRing2On: false,
-    rssiRing3On: false
+    rssiRing3On: false,
+    musicChoices: MUSIC_CHOICES,
+    musicChoice: 'none',
+    musicLabel: 'None'
   },
 
   onLoad() {
@@ -132,6 +142,8 @@ export default {
     this._selectArmedAt = Date.now();
     this._deviceMap = new Map();
     this._scanSession = null;
+    this._storage = createStorageAdapter();
+    this._applyMusicChoice(loadMusicChoice(this._storage), false);
     const self = this;
     this._speech = createSpeechAdapter({
       onCommand: (cmd) => self._onVoiceCmd(cmd)
@@ -465,6 +477,11 @@ export default {
       if (idx >= 0) this._selectProtocolRow(idx);
       return;
     }
+    if (cmd && cmd.indexOf('music:') === 0) {
+      if (this.data.selectPhase !== 'protocol' && this.data.selectPhase !== 'rounds') return;
+      this._applyMusicChoice(cmd.slice('music:'.length), true);
+      return;
+    }
     if (cmd === 'demo') {
       if (!this.data.devOverlay) return;
       this.useDemo();
@@ -716,6 +733,26 @@ export default {
     this.beginBreathing();
   },
 
+  _applyMusicChoice(id, persist) {
+    const choice = persist === false
+      ? loadMusicChoice(this._storage)
+      : saveMusicChoice(id, this._storage);
+    this.setData({
+      musicChoice: choice,
+      musicLabel: musicChoiceMeta(choice).label
+    });
+    const app = getApp();
+    if (app && app.globalData) app.globalData.musicChoice = choice;
+  },
+
+  _selectMusicChip(e) {
+    if (this.data.selectPhase !== 'protocol' && this.data.selectPhase !== 'rounds') return;
+    var id = e && e.currentTarget && e.currentTarget.dataset
+      ? e.currentTarget.dataset.id
+      : e;
+    this._applyMusicChoice(id, true);
+  },
+
   _selectProtocolRow(idx) {
     // bindtap from simulator
     if (idx < 0 || idx >= BOX_PROTOCOLS.length) return;
@@ -893,6 +930,7 @@ export default {
     if (proto) {
       url += '&protocol=' + proto.id + '&rounds=' + String(rounds);
     }
+    url += '&music=' + encodeURIComponent(this.data.musicChoice || loadMusicChoice(this._storage));
     this._speech?.stop?.();
     wx.navigateTo({ url: url });
   },
@@ -927,7 +965,9 @@ export default {
       app.globalData.sourceMode = 'mock';
       app.globalData.mockScenario = this.data.scenario;
     }
-    wx.navigateTo({ url: '/pages/session/index?mode=mock' });
+    wx.navigateTo({
+      url: '/pages/session/index?mode=mock&music=' + encodeURIComponent(this.data.musicChoice || 'none')
+    });
   },
 
   cycleScenario() {
@@ -1138,6 +1178,12 @@ export default {
         <text class="proto-cycle">{{item.cycleS}}s / round</text>
       </view>
     </view>
+    <view class="music-row">
+      <text class="music-kicker">MUSIC</text>
+      <view ink:for="{{musicChoices}}" ink:key="id" class="music-chip {{musicChoice === item.id ? 'music-chip-active' : ''}}" bindtap="_selectMusicChip" data-id="{{item.id}}">
+        <text class="music-chip-text {{musicChoice === item.id ? 'music-chip-text-active' : ''}}">{{item.shortLabel}}</text>
+      </view>
+    </view>
   </view>
 
   <!-- ===== Rounds adjustment phase ===== -->
@@ -1149,6 +1195,12 @@ export default {
     </view>
     <text class="rounds-estimate">{{roundsEstimate}}</text>
     <text ink:if="{{roundsBoundary}}" class="rounds-boundary">{{roundsBoundary}}</text>
+    <view class="music-row">
+      <text class="music-kicker">MUSIC</text>
+      <view ink:for="{{musicChoices}}" ink:key="id" class="music-chip {{musicChoice === item.id ? 'music-chip-active' : ''}}" bindtap="_selectMusicChip" data-id="{{item.id}}">
+        <text class="music-chip-text {{musicChoice === item.id ? 'music-chip-text-active' : ''}}">{{item.shortLabel}}</text>
+      </view>
+    </view>
   </view>
 
   <!-- Band: flex gap (negative space) -->
@@ -1360,11 +1412,11 @@ export default {
   align-items: center;
 }
 .protocol-list {
-  height: 132px;
+  height: 108px;
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .proto-row {
   min-height: 36px;
@@ -1411,6 +1463,37 @@ export default {
   font-size: 10px;
   font-weight: 400;
   color: rgba(64,255,94,0.48);
+}
+
+.music-row {
+  width: 100%;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.music-kicker {
+  font-size: 9px;
+  color: rgba(64,255,94,0.48);
+  margin-right: 4px;
+}
+.music-chip {
+  padding: 3px 7px;
+  border: 1px solid rgba(64,255,94,0.24);
+  border-radius: 4px;
+}
+.music-chip-active {
+  border-color: #40ff5e;
+}
+.music-chip-text {
+  font-size: 10px;
+  font-family: monospace;
+  color: rgba(64,255,94,0.48);
+}
+.music-chip-text-active {
+  color: #40ff5e;
 }
 
 /* ===== Rounds adjustment ===== */

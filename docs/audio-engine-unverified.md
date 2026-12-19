@@ -2,7 +2,7 @@
 
 **Disclaimer:** Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment.
 
-Milestone B adds `agent/lib/audio-engine.js`: a master bus, swell / voice / music gains, a generated ocean swell (not a sample), and a lookahead scheduler on the breath timeline. Milestone C adds `agent/lib/cue-bank.js` (pre-rendered cadence cues, thinning, fallbacks) and music-bus ducking. The music catalog and eyes-closed controls are later milestones.
+Milestone B adds `agent/lib/audio-engine.js`: a master bus, swell / voice / music gains, a generated ocean swell (not a sample), and a lookahead scheduler on the breath timeline. Milestone C adds `agent/lib/cue-bank.js` (pre-rendered cadence cues, thinning, fallbacks) and music-bus ducking. Milestone D adds `agent/lib/music-catalog.js` (Ocean Drift, Rain Canopy, Night Piano, None). Eyes-closed controls are a later milestone.
 
 The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://github.com/yodaos-project/AIUI/issues/156) reports that Simulator / `aix preview` fail to load `ink_audio_worklet_processor_bg.wasm` (404), while the same reporter says Web Audio works on real glasses. This cloud agent cannot reach the loaner glasses.
 
@@ -15,7 +15,9 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - Cadence cues never call live `speak()`. Summary lines still use `tts-adapter.js` / `speak()`.
 - Cue playback fallback: `synthesize` + `decodeAudioData` + `start(when)` → timed `SpeechAudioPlayer.play()` → no voice (swell and visuals still run).
 - Cue lead time is a **PLACEHOLDER** (`PLACEHOLDER_CUE_LEAD_MS` = 200), not a glasses measurement. Call `setMeasuredCueLeadMs()` after a device reading.
-- Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded (`musicBus` stays 0).
+- Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded.
+- Catalog choice is stored locally and selected on the connect / protocol screen, or by voice (`music ocean`, `music rain`, `music piano`, `music off`).
+- Ocean Drift is generated. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
 
 ## UNVERIFIED on device
 
@@ -37,6 +39,10 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 | `SpeechAudioPlayer.play()` start latency | Fallback uses a 80 ms **PLACEHOLDER** latency. `play()` has no `when` in the published API. Unmeasured |
 | Cue vs swell vs visual skew | Not measured on glasses |
 | Duck depth / timing on glasses speakers | Gain ramps exist in software. Perceived dip is unmeasured |
+| Music playback on glasses | Ocean oscillators and rain/piano `decodeAudioData` + looping `start(when)` are implemented. Not heard on hardware |
+| Music fade in / fade out | Baseline fade-in and cooldown fade-out are scheduled gain ramps. Timing and level on glasses speakers are unmeasured |
+| Music voice selection | Phrases are matched in software. Glasses ASR for `music ocean` / `rain` / `piano` / `off` is unmeasured |
+| Rain / piano loop seam | Offline crossfade only. Loop click on glasses speakers is unmeasured |
 
 ## Suggested glasses check (Nate)
 
@@ -49,3 +55,5 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 7. Confirm later cycles thin, then only change lines (“Slower now”, “Last round”, “Let your breath settle”).
 8. Measure cue lead (play start vs boundary) and `SpeechAudioPlayer` start latency; record the numbers. Do not treat 200 ms / 80 ms as those measurements.
 9. Confirm summary speech still plays after the session (`speak()` path).
+10. On Connect, pick each music chip and confirm the last choice is remembered. Say `music ocean`, `music rain`, `music piano`, and `music off`.
+11. Start a session. Confirm the bed fades in during baseline, sits under the swell, dips under each cue, and fades out over cooldown. Mark any miss. Playback, fades, and voice selection stay **UNVERIFIED** until this glasses pass.

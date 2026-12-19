@@ -30,7 +30,13 @@ import {
   createCueBank,
   formatCueDebugLines
 } from '../../lib/cue-bank.js';
+import {
+  formatMusicDebugLines,
+  loadMusicChoice,
+  normalizeMusicChoice
+} from '../../lib/music-catalog.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
+import { createStorageAdapter } from '../../adapters/storage-adapter.js';
 import { exitAgent } from '../../adapters/exit-agent.js';
 import {
   extractKeyCode,
@@ -100,6 +106,9 @@ export default {
     if (app?.globalData) app.globalData.bleDevice = null;
     this._mode = mode;
     this._lastError = null;
+    const storedMusic = loadMusicChoice(createStorageAdapter());
+    const queryMusic = query && query.music ? normalizeMusicChoice(query.music) : '';
+    this._musicChoice = queryMusic || storedMusic;
     this._bootAudio();
     this._rafId = null;
     this._graphTimer = null;
@@ -195,7 +204,7 @@ export default {
   },
 
   _bootAudio() {
-    this._audioEngine = createAudioEngine();
+    this._audioEngine = createAudioEngine({ musicChoice: this._musicChoice || 'none' });
     this._cueBank = createCueBank({ engine: this._audioEngine });
     this._audioEngine.attachCueBank(this._cueBank);
     this._breathClock = createBreathClock({
@@ -608,7 +617,13 @@ export default {
     });
     const audioLines = formatAudioDebugLines(this._audioEngine?.status?.());
     const cueLines = formatCueDebugLines(this._cueBank?.status?.());
-    this._lastDebugText = debugLines.concat(audioLines).concat(cueLines).join('\n');
+    const musicStatus = this._audioEngine?.status?.();
+    const musicLines = formatMusicDebugLines({
+      choice: musicStatus?.musicChoice || this._musicChoice,
+      playing: musicStatus?.musicPlaying,
+      warning: musicStatus?.musicWarning
+    });
+    this._lastDebugText = debugLines.concat(audioLines).concat(cueLines).concat(musicLines).join('\n');
     if (this.data.devOverlay) {
       patch.devText = this._lastDebugText;
     }
@@ -750,6 +765,7 @@ export default {
     this._kickSpeech();
     if (this.data.sessionPhase !== 'BASELINE') return;
     this._orch?.skipBaseline?.();
+    this._audioEngine?.noteBaselineSkipped?.();
     this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
     this._cueBank?.followSession?.(this._orch, () => this._sessionNow());
   },

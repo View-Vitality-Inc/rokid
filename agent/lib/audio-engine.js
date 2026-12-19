@@ -4,11 +4,20 @@
  * audio clock.
  *
  * Milestone C adds ducking ramps on the music bus even when no track is loaded.
- * Music catalog and eyes-closed controls are later milestones.
+ * Milestone D plays the catalog on the music bus. Fade lives on musicBus;
+ * ducking stays on musicDuck so cue dips still land while a track is loaded.
+ * Eyes-closed controls are a later milestone.
  * Wellness and guided breathing only. Not a medical device.
  */
 
 import { BreathPhase } from './breath-timeline.js';
+import {
+  MusicChoice,
+  loadMusicBytes,
+  musicChoiceMeta,
+  normalizeMusicChoice,
+  planMusicEnvelope,
+} from './music-catalog.js';
 
 /** How often the lookahead scheduler wakes, in ms. */
 export const SCHEDULER_TICK_MS = 100;
@@ -26,6 +35,14 @@ const CUTOFF_BRIGHT_HZ = 1500;
 const TONE_HZ = 174;
 const TONE_GAIN = 0.012;
 const TIME_EPS_MS = 1e-3;
+
+/** Ocean Drift pad partials — detuned, no pulse. */
+const OCEAN_DRONE_HZ = 55;
+const OCEAN_PAD_HZ = [110, 164.8, 220];
+const OCEAN_DETUNE_CENTS = [-7, 5, -4, 8];
+const OCEAN_FILTER_HZ = 520;
+const OCEAN_FILTER_SWEEP_HZ = 180;
+const OCEAN_FILTER_SWEEP_S = 18;
 
 /** Mid of the brief's 9–12 dB duck. Linear gain = 10^(-dB/20). */
 export const DUCK_DEPTH_DB = 10.5;
@@ -268,8 +285,16 @@ export function formatAudioDebugLines(status) {
       status.features?.decodeAudioData ? 'yes' : 'NO'
     } · start(when) ${status.features?.startWhen ? 'yes' : 'NO'}`,
   ];
+  if (status.musicChoice) {
+    lines.push(
+      `music: ${String(status.musicChoice).toUpperCase()} · ${status.musicPlaying ? 'on' : 'off'}`,
+    );
+  }
   if (status.warning) {
     lines.push(`WARN ${status.warning}`);
+  }
+  if (status.musicWarning) {
+    lines.push(`WARN ${status.musicWarning}`);
   }
   return lines;
 }
@@ -340,6 +365,8 @@ export class AudioEngine {
    *   clearSchedule?: (id: any) => void,
    *   lookaheadMs?: number,
    *   tickMs?: number,
+   *   musicChoice?: string,
+   *   loadMusicBytes?: (src: string) => Promise<ArrayBuffer | null>,
    * }} [opts]
    */
   constructor(opts = {}) {
@@ -349,6 +376,7 @@ export class AudioEngine {
     this._clearSchedule = opts.clearSchedule || ((id) => clearTimeout(id));
     this.lookaheadMs = opts.lookaheadMs ?? LOOKAHEAD_MS;
     this.tickMs = opts.tickMs ?? SCHEDULER_TICK_MS;
+    this._loadMusicBytes = opts.loadMusicBytes || ((src) => loadMusicBytes(src, { fetch: this._global?.fetch }));
 
     this.features = detectWebAudioFeatures(
       this._CtorOverride
@@ -383,6 +411,22 @@ export class AudioEngine {
     this._windowKey = '';
     this._toneOn = false;
     this._swellOn = false;
+    this._musicChoice = normalizeMusicChoice(opts.musicChoice);
+    this._musicPlaying = false;
+    this._musicWarning = null;
+    this._musicFadeKey = '';
+    this._musicLoopSource = null;
+    this._musicLoopBuffer = null;
+    this._musicLoopChoice = '';
+    this._musicLoading = false;
+    this._oceanNodes = [];
+    this._oceanFilter = null;
+    this._oceanGain = null;
+    this._oceanSweepTimer = null;
+    this._skippedBaseline = false;
+    this._sessionPhase = '';
+    this._phaseStartedAt = null;
+    this._cooldownMs = null;
     /** Events recorded for tests / overlay. */
     this.scheduled = [];
   }
@@ -413,7 +457,27 @@ export class AudioEngine {
       clockHint: this.getRunningContext() ? 'audio' : 'performance',
       swellOn: this._swellOn,
       toneOn: this._toneOn,
+      musicChoice: this._musicChoice,
+      musicPlaying: this._musicPlaying,
+      musicWarning: this._musicWarning,
     };
+  }
+
+  /**
+   * Catalog choice. Does not start playback until a session phase asks for it.
+   * @param {string} id
+   */
+  setMusicChoice(id) {
+    const next = normalizeMusicChoice(id);
+    if (next === this._musicChoice) return this._musicChoice;
+    this._musicChoice = next;
+    this._musicFadeKey = '';
+    this._stopMusicSources();
+    return this._musicChoice;
+  }
+
+  getMusicChoice() {
+    return this._musicChoice;
   }
 
   /**
@@ -597,6 +661,9 @@ export class AudioEngine {
     if (typeof clockNow === 'function') this._clockNow = clockNow;
     const phase = orch?.phase;
     const timeline = orch?.timeline || null;
+    this._sessionPhase = phase || '';
+    this._phaseStartedAt = orch?.phaseStartedAt ?? null;
+    this._cooldownMs = orch?.cooldownMs ?? this._cooldownMs;
     if ((phase === 'PACED' || phase === 'COOLDOWN') && timeline) {
       this._timeline = timeline;
       this._swellOn = true;
@@ -606,7 +673,16 @@ export class AudioEngine {
       this._swellOn = false;
       this._quietSwell();
     }
+    this._followMusic(orch);
     this._cueBank?.followSession?.(orch, clockNow);
+  }
+
+  /**
+   * Baseline skip: finish the music fade-in quickly, then hold through PACED.
+   */
+  noteBaselineSkipped() {
+    this._skippedBaseline = true;
+    this._musicFadeKey = '';
   }
 
   _quietSwell() {
@@ -614,6 +690,198 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     paramSet(this._swellGain.gain, 0, now);
     if (this._filter?.frequency) paramSet(this._filter.frequency, CUTOFF_DARK_HZ, now);
+  }
+
+  _followMusic(orch) {
+    if (!this.ctx || !this.musicBus?.gain || this._closed) return;
+    if (this.ctx.state !== 'running') return;
+    const nowMs = this._clockNow ? this._clockNow() : 0;
+    const plan = planMusicEnvelope({
+      choice: this._musicChoice,
+      phase: orch?.phase || this._sessionPhase,
+      nowMs,
+      phaseStartedAt: orch?.phaseStartedAt ?? this._phaseStartedAt,
+      cooldownMs: orch?.cooldownMs ?? this._cooldownMs ?? undefined,
+      skippedBaseline: this._skippedBaseline && (orch?.phase === 'PACED' || orch?.phase === 'BASELINE'),
+    });
+    const key = `${plan.choice}:${plan.fade}:${orch?.phase || ''}:${this._skippedBaseline ? 1 : 0}`;
+    if (plan.playing) {
+      if (this._musicChoice === MusicChoice.OCEAN) {
+        this._ensureOceanPlaying();
+      } else {
+        this._ensureMusicPlaying().catch(() => {});
+      }
+    }
+    if (key !== this._musicFadeKey) {
+      this._applyMusicFade(plan);
+      this._musicFadeKey = key;
+    }
+    if (!plan.playing && plan.fade !== 'out') {
+      this._musicPlaying = false;
+    } else {
+      this._musicPlaying = plan.playing || plan.fade === 'out';
+    }
+    if (!plan.playing && plan.fade === 'off') {
+      this._stopMusicSources();
+    }
+  }
+
+  _applyMusicFade(plan) {
+    if (!this.ctx || !this.musicBus?.gain) return;
+    const now = this.ctx.currentTime;
+    const gain = this.musicBus.gain;
+    const current = typeof gain.value === 'number' ? gain.value : 0;
+    paramSet(gain, current, now);
+    if (plan.fade === 'hold') {
+      paramSet(gain, plan.targetGain, now);
+    } else if (plan.fade === 'in' || plan.fade === 'out' || plan.fade === 'off') {
+      const dur = Math.max(0.05, (plan.fadeMs || 400) / 1000);
+      paramRamp(gain, plan.targetGain, now + dur);
+    }
+    this.scheduled.push({
+      kind: 'music-fade',
+      fade: plan.fade,
+      targetGain: plan.targetGain,
+      fadeMs: plan.fadeMs,
+      choice: plan.choice,
+    });
+  }
+
+  async _ensureMusicPlaying() {
+    if (this._closed || !this.ctx || this._musicChoice === MusicChoice.NONE) return;
+    if (this._musicChoice === MusicChoice.OCEAN) {
+      this._ensureOceanPlaying();
+      return;
+    }
+    const meta = musicChoiceMeta(this._musicChoice);
+    if (!meta.src) return;
+    if (this._musicLoopSource && this._musicLoopChoice === this._musicChoice) return;
+    if (this._musicLoading) return;
+    if (!this.features.decodeAudioData || typeof this.ctx.decodeAudioData !== 'function') {
+      this._musicWarning = 'decodeAudioData missing; rain/piano loops cannot play. Ocean and None still work.';
+      return;
+    }
+    this._musicLoading = true;
+    try {
+      if (!this._musicLoopBuffer || this._musicLoopChoice !== this._musicChoice) {
+        const bytes = await this._loadMusicBytes(meta.src);
+        if (!bytes) {
+          this._musicWarning = `${meta.label} loop missing; music stays silent.`;
+          return;
+        }
+        const copy = bytes.slice ? bytes.slice(0) : bytes;
+        this._musicLoopBuffer = await this.ctx.decodeAudioData(copy);
+        this._musicLoopChoice = this._musicChoice;
+      }
+      this._startLoopSource(this._musicLoopBuffer);
+      this._musicWarning = null;
+    } catch (err) {
+      this._musicWarning = `${meta.label} decode failed (${String(err?.message || err)}).`;
+    } finally {
+      this._musicLoading = false;
+    }
+  }
+
+  _startLoopSource(buffer) {
+    if (!this.ctx || !buffer || !this.musicBus) return;
+    this._stopLoopSource();
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(this.musicBus);
+    src.start(this.ctx.currentTime);
+    this._musicLoopSource = src;
+  }
+
+  _ensureOceanPlaying() {
+    if (!this.ctx || this._oceanNodes.length || this._closed) return;
+    if (typeof this.ctx.createOscillator !== 'function') {
+      this._musicWarning = 'Oscillator missing; Ocean Drift cannot generate.';
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this._oceanFilter = ctx.createBiquadFilter();
+    this._oceanFilter.type = 'lowpass';
+    try {
+      this._oceanFilter.frequency.value = OCEAN_FILTER_HZ;
+      if (this._oceanFilter.Q) this._oceanFilter.Q.value = 0.6;
+    } catch {
+      /* ignore */
+    }
+    this._oceanGain = makeGain(ctx, 0.55);
+    this._oceanFilter.connect(this._oceanGain);
+    this._oceanGain.connect(this.musicBus);
+
+    const freqs = [OCEAN_DRONE_HZ, ...OCEAN_PAD_HZ];
+    freqs.forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      try {
+        osc.frequency.value = hz;
+      } catch {
+        /* ignore */
+      }
+      try {
+        if (osc.detune) osc.detune.value = OCEAN_DETUNE_CENTS[i] || 0;
+      } catch {
+        /* ignore */
+      }
+      const g = makeGain(ctx, i === 0 ? 0.35 : 0.12);
+      osc.connect(g);
+      g.connect(this._oceanFilter);
+      osc.start(now);
+      this._oceanNodes.push(osc, g);
+    });
+    this._armOceanSweep();
+    this._musicWarning = null;
+  }
+
+  _armOceanSweep() {
+    if (!this._oceanFilter?.frequency || !this.ctx) return;
+    const sweep = () => {
+      this._oceanSweepTimer = null;
+      if (this._closed || !this._oceanFilter?.frequency || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const up = OCEAN_FILTER_HZ + OCEAN_FILTER_SWEEP_HZ;
+      paramSet(this._oceanFilter.frequency, OCEAN_FILTER_HZ, now);
+      paramRamp(this._oceanFilter.frequency, up, now + OCEAN_FILTER_SWEEP_S / 2);
+      paramRamp(this._oceanFilter.frequency, OCEAN_FILTER_HZ, now + OCEAN_FILTER_SWEEP_S);
+      this._oceanSweepTimer = this._schedule(sweep, OCEAN_FILTER_SWEEP_S * 1000);
+    };
+    sweep();
+  }
+
+  _stopLoopSource() {
+    try {
+      this._musicLoopSource?.stop?.();
+    } catch {
+      /* ignore */
+    }
+    this._musicLoopSource = null;
+  }
+
+  _stopOcean() {
+    if (this._oceanSweepTimer != null) {
+      this._clearSchedule(this._oceanSweepTimer);
+      this._oceanSweepTimer = null;
+    }
+    for (const node of this._oceanNodes) {
+      try {
+        node.stop?.();
+      } catch {
+        /* ignore */
+      }
+    }
+    this._oceanNodes = [];
+    this._oceanFilter = null;
+    this._oceanGain = null;
+  }
+
+  _stopMusicSources() {
+    this._stopLoopSource();
+    this._stopOcean();
+    this._musicPlaying = false;
   }
 
   _armScheduler() {
@@ -820,12 +1088,16 @@ export class AudioEngine {
     } catch {
       /* ignore */
     }
+    this._stopMusicSources();
     this._noiseSource = null;
     this._tone = null;
     this._timeline = null;
     this._swellOn = false;
     this._cueBank = null;
     this._duckKeys = new Set();
+    this._musicLoopBuffer = null;
+    this._musicLoopChoice = '';
+    this._musicFadeKey = '';
     await this._safeCloseContext();
     this._mode = 'idle';
   }

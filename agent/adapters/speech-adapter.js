@@ -24,7 +24,10 @@
  *   stop | end | finish → stop
  *   slower | too fast → slower
  *   faster | too slow → faster
+ *   music ocean | music rain | music piano | music off → music:<id>
  */
+
+import { matchMusicVoice } from '../lib/music-catalog.js';
 
 /** Spoken / digit forms for rounds voice set (MIN_ROUNDS..MAX_ROUNDS = 1..9). */
 const ROUNDS_WORD_TO_N = {
@@ -64,6 +67,8 @@ export function matchVoiceCommand(transcript) {
   if (/begin\s+breathing|\bbegin\b/.test(t)) return 'begin';
   if (/\bnext\b/.test(t)) return 'next';
   if (/\bexit\b/.test(t)) return 'exit';
+  const musicCmd = matchMusicVoice(t);
+  if (musicCmd) return musicCmd;
   if (/breathe\s+again/.test(t)) return 'again';
   if (/pair\s+sensor|\bpair\b/.test(t)) return 'pair';
   if (/\bretry\b/.test(t)) return 'retry';
