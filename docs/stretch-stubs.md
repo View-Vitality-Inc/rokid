@@ -5,7 +5,7 @@ Prefer Phase 4 BLE risk surfacing and Dec 20 submission quality first.
 
 | Stretch | Stance |
 | --- | --- |
-| Web Audio inhale/exhale tones | Not wired. Hook near session pacer tick after device demo is green. |
+| Web Audio inhale/exhale tones | Milestone B: generated breath swell on the timeline clock. Device sync **UNVERIFIED**. Voice cues and music are later milestones. |
 | LLM one-liner (`LanguageModel`) | Not wired. TTS uses template `buildSummarySpeech` only. |
 | Chinese strings | Not wired. English-only HUD + disclaimer. |
 

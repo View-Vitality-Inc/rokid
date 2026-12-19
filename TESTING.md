@@ -24,6 +24,7 @@ Studio import root: **`agent/`** (directory that contains `app.json`).
 | Live Polar H10 BLE | **Phase 4** — Simulator has **no Bluetooth** |
 | Bluetooth permission string | **UNVERIFIED** (Studio Permission Dependencies UI empty) |
 | Agent wake name “Breath Coach” free? | **UNVERIFIED** |
+| Web Audio `AudioContext`, `decodeAudioData`, `start(when)` accuracy | **UNVERIFIED** on glasses — see [docs/audio-engine-unverified.md](docs/audio-engine-unverified.md). Simulator is not proof of sync. |
 | Cursor dashboard env link | **Nate** if Project still unbound — see §7 |
 
 ---
