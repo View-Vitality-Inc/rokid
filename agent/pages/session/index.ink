@@ -24,6 +24,7 @@ import {
   labelForBreathPhase
 } from '../../lib/breath-timeline.js';
 import {
+  configureSessionAudioSession,
   createAudioEngine,
   formatAudioDebugLines
 } from '../../lib/audio-engine.js';
@@ -129,6 +130,7 @@ export default {
     }
     this._protocolId = protocolId;
     this._protocolOpts = protocolOpts;
+    configureSessionAudioSession();
     this._initSource(mode, scenario, bleDevice);
   },
 

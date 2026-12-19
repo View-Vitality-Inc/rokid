@@ -52,6 +52,25 @@ export function duckGainFromDb(db) {
 }
 
 /**
+ * Session both plays guidance and listens for voice commands.
+ * AIUI asks apps to set navigator.audioSession.type before play or record.
+ * Missing API is ignored.
+ *
+ * @param {any} [globalObj]
+ * @returns {string | null} the type after the attempt, or null if unavailable
+ */
+export function configureSessionAudioSession(globalObj = globalThis) {
+  try {
+    const session = globalObj?.navigator?.audioSession;
+    if (!session || !('type' in session)) return null;
+    session.type = 'play-and-record';
+    return session.type || 'play-and-record';
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Feature-detect the Web Audio pieces Milestone B (and later C) need.
  * Does not construct a context and does not prove on-device accuracy.
  *
@@ -523,6 +542,7 @@ export class AudioEngine {
    */
   async start() {
     if (this._closed) return this.status();
+    configureSessionAudioSession(this._global);
     if (!this.features.swellReady) {
       this._mode = 'unavailable';
       this._warning = this._missingWarning(this.features.missing);

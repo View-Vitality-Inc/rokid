@@ -214,7 +214,10 @@ export function selectCuePlaybackPath(features, opts = {}) {
     opts.startWhenReliable !== undefined
       ? opts.startWhenReliable
       : startWhenReliableOverride;
-  const startWhenOk = startWhen && override !== false;
+  // Presence of start(when) is not a glasses measurement. Until
+  // setStartWhenReliable(true), play synthesize() tasks through
+  // SpeechAudioPlayer / AudioPlayer, the documented speech output path.
+  const startWhenOk = startWhen && override === true;
   const canRenderOrCache = Boolean(f.synthesize) || Boolean(opts.hasCachedAudio);
   const utteranceOk = f.SpeechSynthesisUtterance !== false;
 
@@ -224,7 +227,23 @@ export function selectCuePlaybackPath(features, opts = {}) {
   if (f.synthesize && f.SpeechAudioPlayer && utteranceOk) {
     return 'speech-player';
   }
+  // Cached bytes and no TTS: Web Audio is the remaining playback path.
+  if (opts.hasCachedAudio && decode && startWhen && f.AudioContext !== false) {
+    return 'webaudio';
+  }
   return 'none';
+}
+
+/**
+ * A decode that resolves is not enough. Empty or zero-length buffers stay silent
+ * on the webaudio path and must fall back.
+ * @param {any} buffer
+ */
+export function isPlayableCueBuffer(buffer) {
+  if (!buffer) return false;
+  if (Number.isFinite(buffer.duration) && !(buffer.duration > 0)) return false;
+  if (Number.isFinite(buffer.length) && !(buffer.length > 0)) return false;
+  return true;
 }
 
 /**
@@ -982,13 +1001,13 @@ export class CueBank {
             );
             buffer = await decodeAudioData(ctx, copy);
           }
-          clip.buffer = buffer;
-          if (buffer?.duration) clip.durationMs = buffer.duration * 1000;
+          clip.buffer = isPlayableCueBuffer(buffer) ? buffer : null;
+          if (clip.buffer?.duration) clip.durationMs = clip.buffer.duration * 1000;
         } catch {
           clip.buffer = null;
         }
       }
-      const decoded = ALL_CUE_IDS.every((id) => this.clips.get(id)?.buffer);
+      const decoded = ALL_CUE_IDS.every((id) => isPlayableCueBuffer(this.clips.get(id)?.buffer));
       if (!decoded) {
         this.path = selectCuePlaybackPath(this.features, {
           startWhenReliable: false,
@@ -1082,7 +1101,7 @@ export class CueBank {
     this.scheduled.push({ ...ev, path: this.path, durationMs });
 
     if (this.path === 'webaudio') {
-      if (clip?.buffer) {
+      if (isPlayableCueBuffer(clip?.buffer)) {
         this._playWebAudio(ev, clip);
         return;
       }
@@ -1138,6 +1157,13 @@ export class CueBank {
       }
       if (!task || typeof g.SpeechAudioPlayer !== 'function') return;
       const player = new g.SpeechAudioPlayer(task, { trackMode: 'hidden' });
+      try {
+        if (player?.audioPlayer && typeof player.audioPlayer.volume === 'number') {
+          player.audioPlayer.volume = 1;
+        }
+      } catch {
+        /* volume assignment is best-effort */
+      }
       this._players.push(player);
       player.play();
     } catch (err) {
