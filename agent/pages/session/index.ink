@@ -22,6 +22,10 @@ import {
   createBreathClock,
   labelForBreathPhase
 } from '../../lib/breath-timeline.js';
+import {
+  createAudioEngine,
+  formatAudioDebugLines
+} from '../../lib/audio-engine.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { exitAgent } from '../../adapters/exit-agent.js';
 import {
@@ -92,7 +96,7 @@ export default {
     if (app?.globalData) app.globalData.bleDevice = null;
     this._mode = mode;
     this._lastError = null;
-    this._breathClock = createBreathClock();
+    this._bootAudio();
     this._rafId = null;
     this._graphTimer = null;
     this._graphs = new SessionGraphModel();
@@ -152,7 +156,19 @@ export default {
       showDemo: mode === 'mock'
     });
     // note: ASR may need a later gesture kick (AIUI start() user-activation)
-    this._orch.start().catch((err) => {
+    const boot = async () => {
+      try {
+        // Do not let a hung AudioContext.resume() block the session.
+        await Promise.race([
+          Promise.resolve(self._audioEngine?.start?.()),
+          new Promise((resolve) => setTimeout(resolve, 1500))
+        ]);
+      } catch (e) {
+        console.warn('audio engine start failed', e);
+      }
+      await self._orch.start();
+    };
+    boot().catch((err) => {
       self._lastError = String(err?.message || err);
       self._setSessionError(
         mode === 'ble'
@@ -163,6 +179,17 @@ export default {
     });
     this._armUiTick();
     this._armGraphTick();
+  },
+
+  _bootAudio() {
+    this._audioEngine = createAudioEngine();
+    this._breathClock = createBreathClock({
+      getAudioContext: () => this._audioEngine?.getRunningContext?.() || null
+    });
+  },
+
+  _kickAudio() {
+    this._audioEngine?.resumeFromGesture?.();
   },
 
   onReady() {
@@ -180,6 +207,7 @@ export default {
 
   _kickSpeech() {
     this._speech?.kick?.() || this._speech?.start?.();
+    this._kickAudio();
   },
 
   onHide() {
@@ -197,6 +225,7 @@ export default {
       if (!this._orch || this._orch._ended) return;
       // Logic tick reads the clock; it does not add 250ms into the breath.
       this._orch.pulse();
+      this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
       this._applySnap(this._orch.snapshot());
       this._uiTimer = setTimeout(tick, 250);
     };
@@ -561,7 +590,8 @@ export default {
       lastError: this._lastError || dbg.lastError,
       lastRrMs: snap.lastRrMs
     });
-    this._lastDebugText = debugLines.join('\n');
+    const audioLines = formatAudioDebugLines(this._audioEngine?.status?.());
+    this._lastDebugText = debugLines.concat(audioLines).join('\n');
     if (this.data.devOverlay) {
       patch.devText = this._lastDebugText;
     }
@@ -664,6 +694,7 @@ export default {
       statusLabel: 'connecting'
     });
     this._graphs?.clear();
+    this._bootAudio();
     this._initSource(mode, scenario, null);
   },
 
@@ -702,6 +733,7 @@ export default {
     this._kickSpeech();
     if (this.data.sessionPhase !== 'BASELINE') return;
     this._orch?.skipBaseline?.();
+    this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
   },
 
   slower() {
@@ -815,6 +847,12 @@ export default {
     this._stopRaf();
     this._clearStopConfirm();
     this._speech?.stop?.();
+    try {
+      this._audioEngine?.close?.();
+    } catch (e) {
+      /* ignore */
+    }
+    this._audioEngine = null;
     if (this._orch && !this._orch._ended) {
       try {
         this._orch.abort('page_unload');
