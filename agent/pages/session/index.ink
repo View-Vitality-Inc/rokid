@@ -26,6 +26,10 @@ import {
   createAudioEngine,
   formatAudioDebugLines
 } from '../../lib/audio-engine.js';
+import {
+  createCueBank,
+  formatCueDebugLines
+} from '../../lib/cue-bank.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { exitAgent } from '../../adapters/exit-agent.js';
 import {
@@ -166,6 +170,15 @@ export default {
       } catch (e) {
         console.warn('audio engine start failed', e);
       }
+      try {
+        // Pre-render cues off the live speak() path. A slow TTS must not block pacing.
+        await Promise.race([
+          Promise.resolve(self._cueBank?.prepare?.()),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ]);
+      } catch (e) {
+        console.warn('cue bank prepare failed', e);
+      }
       await self._orch.start();
     };
     boot().catch((err) => {
@@ -183,6 +196,8 @@ export default {
 
   _bootAudio() {
     this._audioEngine = createAudioEngine();
+    this._cueBank = createCueBank({ engine: this._audioEngine });
+    this._audioEngine.attachCueBank(this._cueBank);
     this._breathClock = createBreathClock({
       getAudioContext: () => this._audioEngine?.getRunningContext?.() || null
     });
@@ -226,6 +241,7 @@ export default {
       // Logic tick reads the clock; it does not add 250ms into the breath.
       this._orch.pulse();
       this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
+      this._cueBank?.followSession?.(this._orch, () => this._sessionNow());
       this._applySnap(this._orch.snapshot());
       this._uiTimer = setTimeout(tick, 250);
     };
@@ -591,7 +607,8 @@ export default {
       lastRrMs: snap.lastRrMs
     });
     const audioLines = formatAudioDebugLines(this._audioEngine?.status?.());
-    this._lastDebugText = debugLines.concat(audioLines).join('\n');
+    const cueLines = formatCueDebugLines(this._cueBank?.status?.());
+    this._lastDebugText = debugLines.concat(audioLines).concat(cueLines).join('\n');
     if (this.data.devOverlay) {
       patch.devText = this._lastDebugText;
     }
@@ -734,6 +751,7 @@ export default {
     if (this.data.sessionPhase !== 'BASELINE') return;
     this._orch?.skipBaseline?.();
     this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
+    this._cueBank?.followSession?.(this._orch, () => this._sessionNow());
   },
 
   slower() {
@@ -847,6 +865,12 @@ export default {
     this._stopRaf();
     this._clearStopConfirm();
     this._speech?.stop?.();
+    try {
+      this._cueBank?.close?.();
+    } catch (e) {
+      /* ignore */
+    }
+    this._cueBank = null;
     try {
       this._audioEngine?.close?.();
     } catch (e) {

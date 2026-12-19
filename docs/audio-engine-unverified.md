@@ -1,8 +1,8 @@
-# Audio engine + breath swell — device checks
+# Audio engine + breath swell + voice cues — device checks
 
 **Disclaimer:** Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment.
 
-Milestone B adds `agent/lib/audio-engine.js`: a master bus, swell / voice / music gains, a generated ocean swell (not a sample), and a lookahead scheduler on the breath timeline. Voice cues, the music catalog, and eyes-closed controls are later milestones.
+Milestone B adds `agent/lib/audio-engine.js`: a master bus, swell / voice / music gains, a generated ocean swell (not a sample), and a lookahead scheduler on the breath timeline. Milestone C adds `agent/lib/cue-bank.js` (pre-rendered cadence cues, thinning, fallbacks) and music-bus ducking. The music catalog and eyes-closed controls are later milestones.
 
 The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://github.com/yodaos-project/AIUI/issues/156) reports that Simulator / `aix preview` fail to load `ink_audio_worklet_processor_bg.wasm` (404), while the same reporter says Web Audio works on real glasses. This cloud agent cannot reach the loaner glasses.
 
@@ -12,6 +12,10 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - If Web Audio cannot run, the session stays on visuals and the temple-swipe dev overlay shows a `WARN` line.
 - When a context is `running`, `createBreathClock()` reads `AudioContext.currentTime`. Otherwise it uses `performance.now()`.
 - Swell gain and low-pass cutoff ramps are planned from `BreathTimeline` segment start/end times and placed on the audio clock about 1.5 s ahead.
+- Cadence cues never call live `speak()`. Summary lines still use `tts-adapter.js` / `speak()`.
+- Cue playback fallback: `synthesize` + `decodeAudioData` + `start(when)` → timed `SpeechAudioPlayer.play()` → no voice (swell and visuals still run).
+- Cue lead time is a **PLACEHOLDER** (`PLACEHOLDER_CUE_LEAD_MS` = 200), not a glasses measurement. Call `setMeasuredCueLeadMs()` after a device reading.
+- Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded (`musicBus` stays 0).
 
 ## UNVERIFIED on device
 
@@ -26,6 +30,13 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 | `performance.now()` fallback | Used when audio is missing or not `running` |
 | Ocean swell timbre / level on glasses speakers | Generated pink noise + low-pass; not listened to on hardware |
 | Autoplay / user-gesture resume | Engine `resume()`s on session start and on tap/key/skip. Glasses policy **UNVERIFIED** |
+| `speechSynthesis.synthesize()` | Feature-detected only. Whether glasses return a task, chunks, and `finished` is unmeasured |
+| Cue cache (OPFS or Storage) | Write/read path is implemented with OPFS → Storage → memory fallback. Persistence across glasses sessions is unmeasured |
+| Measured cue lead time | Scheduling uses a 200 ms **PLACEHOLDER**. Stressed-syllable offset on `English_expressive_narrator` is unmeasured. `setMeasuredCueLeadMs()` is the setter |
+| `start(when)` cue accuracy | Preferred path. Whether `when` lands within tens of ms is unmeasured |
+| `SpeechAudioPlayer.play()` start latency | Fallback uses a 80 ms **PLACEHOLDER** latency. `play()` has no `when` in the published API. Unmeasured |
+| Cue vs swell vs visual skew | Not measured on glasses |
+| Duck depth / timing on glasses speakers | Gain ramps exist in software. Perceived dip is unmeasured |
 
 ## Suggested glasses check (Nate)
 
@@ -34,3 +45,7 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 3. During PACED, confirm a soft swell rises on INHALE, holds on box HOLD, and falls on EXHALE, in time with the ring.
 4. Confirm tap skip/stop and voice skip/stop/slower/faster still work.
 5. Record whether Simulator shows the wasm 404 / visuals-only warning (expected if issue #156 still applies).
+6. During the first three cycles, confirm “Breathe in” / “Hold” (box) / “Breathe out” land on the labels. Note DBG `cues:` path and the PLACEHOLDER lead line.
+7. Confirm later cycles thin, then only change lines (“Slower now”, “Last round”, “Let your breath settle”).
+8. Measure cue lead (play start vs boundary) and `SpeechAudioPlayer` start latency; record the numbers. Do not treat 200 ms / 80 ms as those measurements.
+9. Confirm summary speech still plays after the session (`speak()` path).
