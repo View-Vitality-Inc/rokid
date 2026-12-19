@@ -21,6 +21,7 @@ import {
   selectCuePlaybackPath,
   setMeasuredCueLeadMs,
   setStartWhenReliable,
+  synthesizeCueBytes,
   thinningStage,
 } from '../../agent/lib/cue-bank.js';
 
@@ -490,5 +491,54 @@ describe('CueBank prepare', () => {
     assert.ok(bank.scheduled.some((e) => e.cueId === CueId.BREATHE_IN));
     assert.ok(engine.scheduled.some((s) => s.kind === 'duck'));
     assert.equal(CUE_TEXTS[CueId.BREATHE_IN], 'Breathe in');
+  });
+
+  it('captures chunks that fire as soon as the synthesize task is delivered', async () => {
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const audio = new Uint8Array([4, 5, 6, 7]);
+    const globalObj = {
+      SpeechSynthesisUtterance: Utterance,
+      speechSynthesis: {
+        synthesize() {
+          const listeners = [];
+          const task = {
+            audioConfig: { format: 'mp3' },
+            finished: Promise.resolve({ duration: 0.2 }),
+            addEventListener(type, fn) {
+              listeners.push([type, fn]);
+            },
+          };
+          // Thenable delivers the task, then emits chunks on the next microtask.
+          // Attaching only after `await synthesize()` misses that turn.
+          return {
+            then(onFulfilled) {
+              queueMicrotask(() => {
+                for (const [type, fn] of listeners) {
+                  if (type === 'chunk') fn({ audio });
+                  if (type === 'end') fn({});
+                }
+              });
+              onFulfilled(task);
+            },
+          };
+        },
+      },
+    };
+    const rendered = await synthesizeCueBytes(globalObj, 'Hold');
+    assert.equal(rendered.bytes.byteLength, audio.byteLength);
+    assert.deepEqual(Array.from(rendered.bytes), Array.from(audio));
+  });
+
+  it('logs and marks prepare incomplete when the session stops waiting', () => {
+    const bank = new CueBank({
+      storage: { getItem: () => null, setItem() {} },
+    });
+    const status = bank.notePrepareIncomplete('session start wait elapsed');
+    assert.equal(status.ready, false);
+    assert.match(status.warning, /did not complete/);
   });
 });

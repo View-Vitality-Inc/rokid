@@ -556,21 +556,73 @@ export function createCueCache(opts = {}) {
   };
 }
 
-function waitTaskFinished(task) {
-  if (!task) return Promise.resolve();
-  if (task.finished && typeof task.finished.then === 'function') {
-    return task.finished.then(
-      () => task,
-      () => task,
-    );
+/** Cap wait for synthesize() completion so prepare cannot hang on `finished`. */
+export const SYNTH_FINISH_TIMEOUT_MS = 8000;
+
+/** Cap CueBank.prepare() so a stuck render cannot leave `ready` false forever. */
+export const CUE_PREPARE_TIMEOUT_MS = 12000;
+
+const armedChunkTasks = new WeakSet();
+
+function chunkAudio(ev) {
+  return ev?.audio || ev?.data?.audio || null;
+}
+
+/**
+ * Subscribe to task audio before any await. Safe to call more than once.
+ * @param {any} task
+ * @param {(ev: any) => void} onChunk
+ */
+export function armCueTaskChunkCapture(task, onChunk) {
+  if (!task || typeof task !== 'object' || typeof onChunk !== 'function') return;
+  if (armedChunkTasks.has(task)) return;
+  armedChunkTasks.add(task);
+  try {
+    if (typeof task.addEventListener === 'function') {
+      task.addEventListener('chunk', onChunk);
+    }
+  } catch {
+    /* ignore */
   }
+  try {
+    const prev = task.onchunk;
+    task.onchunk = (ev) => {
+      onChunk(ev);
+      if (typeof prev === 'function') prev(ev);
+    };
+  } catch {
+    /* ignore */
+  }
+}
+
+function harvestBufferedTaskAudio(task, chunks) {
+  if (!task || chunks.length) return;
+  const buffered = task.chunks || task.audioChunks || task.audio;
+  if (!buffered) return;
+  if (Array.isArray(buffered)) {
+    for (const item of buffered) {
+      const audio = chunkAudio(item) || item;
+      if (audio) chunks.push(audio);
+    }
+    return;
+  }
+  chunks.push(buffered);
+}
+
+function waitTaskFinished(task, timeoutMs = SYNTH_FINISH_TIMEOUT_MS) {
+  if (!task) return Promise.resolve();
   return new Promise((resolve) => {
     let done = false;
+    let timer = null;
     const finish = () => {
       if (done) return;
       done = true;
+      if (timer != null) clearTimeout(timer);
       resolve(task);
     };
+    if (task.finished && typeof task.finished.then === 'function') {
+      task.finished.then(finish, finish);
+    }
     try {
       if (typeof task.addEventListener === 'function') {
         task.addEventListener('end', finish);
@@ -581,12 +633,32 @@ function waitTaskFinished(task) {
       /* ignore */
     }
     if (typeof task.onend !== 'undefined') task.onend = finish;
-    setTimeout(finish, 8000);
+    timer = setTimeout(finish, timeoutMs);
   });
 }
 
 /**
+ * Resolve synthesize() and arm chunk capture in the same turn the task appears.
+ * @param {any} synthResult
+ * @param {(ev: any) => void} onChunk
+ * @returns {Promise<any>}
+ */
+function resolveArmedSynthesisTask(synthResult, onChunk) {
+  if (synthResult && typeof synthResult.then === 'function') {
+    return new Promise((resolve, reject) => {
+      synthResult.then((task) => {
+        armCueTaskChunkCapture(task, onChunk);
+        resolve(task);
+      }, reject);
+    });
+  }
+  armCueTaskChunkCapture(synthResult, onChunk);
+  return Promise.resolve(synthResult);
+}
+
+/**
  * Collect synthesize() audio chunks. Never calls speak().
+ * Arms chunk listeners as soon as the task exists, before waiting for audio.
  *
  * @param {any} globalObj
  * @param {string} text
@@ -605,33 +677,26 @@ export async function synthesizeCueBytes(globalObj, text, voiceId = CUE_VOICE_ID
   }
   const chunks = [];
   const onChunk = (ev) => {
-    const audio = ev?.audio || ev?.data?.audio;
+    const audio = chunkAudio(ev);
     if (audio) chunks.push(audio);
   };
-  const task = await g.speechSynthesis.synthesize(utterance, {
+  // Kick off synthesis, then arm capture in the fulfillment turn — do not
+  // await anything between the task appearing and the chunk subscription.
+  const started = g.speechSynthesis.synthesize(utterance, {
     subtitles: 'word',
     audio: { preferredFormat: 'mp3' },
   });
-  try {
-    if (typeof task.addEventListener === 'function') {
-      task.addEventListener('chunk', onChunk);
-    }
-  } catch {
-    /* ignore */
+  if (started && typeof started.then !== 'function') {
+    armCueTaskChunkCapture(started, onChunk);
   }
-  if ('onchunk' in task || task.onchunk == null) {
-    const prev = task.onchunk;
-    task.onchunk = (ev) => {
-      onChunk(ev);
-      if (typeof prev === 'function') prev(ev);
-    };
-  }
+  const task = await resolveArmedSynthesisTask(started, onChunk);
   await waitTaskFinished(task);
   // Chunks can land on the same turn as `finished`; yield once before concat.
   await new Promise((resolve) => setTimeout(resolve, 0));
+  harvestBufferedTaskAudio(task, chunks);
   const format = task?.audioConfig?.format || task?.audioConfig?.mimeType || 'mp3';
-  if (!chunks.length && task?.audio) {
-    chunks.push(task.audio);
+  if (!chunks.length) {
+    console.warn(`Cue synthesize captured no audio chunks for "${String(text || '')}".`);
   }
   return { bytes: concatBytes(chunks), format: String(format), task };
 }
@@ -697,6 +762,7 @@ export class CueBank {
     this._closed = false;
     this.scheduled = [];
     this._preparePromise = null;
+    this._prepareTimer = null;
   }
 
   status() {
@@ -719,8 +785,52 @@ export class CueBank {
    */
   async prepare() {
     if (this._preparePromise) return this._preparePromise;
-    this._preparePromise = this._prepareInner();
+    this._preparePromise = this._prepareWithGuard();
     return this._preparePromise;
+  }
+
+  /**
+   * Session boot can stop waiting before prepare finishes. Log that, and keep
+   * the in-flight prepare running so a later tick can still speak.
+   */
+  notePrepareIncomplete(reason = 'session continued before cue prepare finished') {
+    if (this.ready) return this.status();
+    this.warning = `Cue preparation did not complete (${reason}). Swell and visuals continue.`;
+    console.warn(this.warning);
+    return this.status();
+  }
+
+  async _prepareWithGuard() {
+    const timeoutMs = CUE_PREPARE_TIMEOUT_MS;
+    let timedOut = false;
+    const timeout = new Promise((resolve) => {
+      this._prepareTimer = setTimeout(() => {
+        timedOut = true;
+        resolve('timeout');
+      }, timeoutMs);
+    });
+    try {
+      const winner = await Promise.race([
+        this._prepareInner().then(() => 'ok'),
+        timeout,
+      ]);
+      if (winner === 'timeout' || timedOut) {
+        if (!this.ready) {
+          this.notePrepareIncomplete(`prepare exceeded ${timeoutMs} ms`);
+          this.path = selectCuePlaybackPath(this.features, {
+            startWhenReliable: false,
+            hasCachedAudio: false,
+          });
+          this.ready = true;
+        }
+      }
+    } finally {
+      if (this._prepareTimer != null) {
+        clearTimeout(this._prepareTimer);
+        this._prepareTimer = null;
+      }
+    }
+    return this.status();
   }
 
   async _prepareInner() {
@@ -935,10 +1045,13 @@ export class CueBank {
     const g = this._global;
     try {
       let task = clip?.task;
-      if (!task && this.features.synthesize) {
+      if ((!task || !clip?.bytes?.byteLength) && this.features.synthesize) {
         const rendered = await synthesizeCueBytes(g, ev.text, CUE_VOICE_ID);
-        task = rendered?.task || null;
-        if (clip && rendered) clip.task = task;
+        task = rendered?.task || task || null;
+        if (clip && rendered) {
+          clip.task = task;
+          if (rendered.bytes?.byteLength) clip.bytes = rendered.bytes;
+        }
       }
       if (!task || typeof g.SpeechAudioPlayer !== 'function') return;
       const player = new g.SpeechAudioPlayer(task, { trackMode: 'hidden' });

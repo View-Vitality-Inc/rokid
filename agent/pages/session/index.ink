@@ -176,6 +176,9 @@ export default {
           Promise.resolve(self._cueBank?.prepare?.()),
           new Promise((resolve) => setTimeout(resolve, 2500))
         ]);
+        if (self._cueBank && !self._cueBank.ready) {
+          self._cueBank.notePrepareIncomplete('session start wait elapsed');
+        }
       } catch (e) {
         console.warn('cue bank prepare failed', e);
       }
