@@ -12,12 +12,14 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - If Web Audio cannot run, the session stays on visuals and the temple-swipe dev overlay shows a `WARN` line.
 - When a context is `running`, `createBreathClock()` reads `AudioContext.currentTime`. Otherwise it uses `performance.now()`.
 - Swell gain and low-pass cutoff ramps are planned from `BreathTimeline` segment start/end times and placed on the audio clock about 1.5 s ahead.
+- Inhale rises to the peak. The post-inhale hold drops to a lower level and stays there. Exhale falls. The post-exhale hold keeps a low whoosh, slightly quieter than the inhale hold.
+- The generated swell noise loop is crossfaded at the seam so the 2 s buffer does not click when it repeats.
 - Cadence cues never call live `speak()`. Summary lines still use `tts-adapter.js` / `speak()`.
 - Cue playback fallback: `synthesize` + `decodeAudioData` + `start(when)` → timed `SpeechAudioPlayer.play()` → no voice (swell and visuals still run).
 - Cue lead time is a **PLACEHOLDER** (`PLACEHOLDER_CUE_LEAD_MS` = 200), not a glasses measurement. Call `setMeasuredCueLeadMs()` after a device reading.
 - Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded.
 - Catalog choice is stored locally. Music buttons appear only on the music screen after rounds. That screen lists ocean, rain, piano, and none as selectable buttons. Temple swipe moves focus and wraps at both ends; voice `ocean` / `rain` / `piano` / `none` selects that option and starts the session. Prefixed phrases (`music ocean`, `music rain`, `music piano`, `music off`) still work on protocol and rounds.
-- Ocean Drift is generated. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
+- Ocean Drift is generated from detuned sine partials, a high-pass, and a low-pass whose sweep continues from the live cutoff. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
 - Session voice: `voice off`, `voice on`, `music off`, `eyes closed`. Each is confirmed with a soft Web Audio tick, not speech. Tap chips keep the same actions.
 - Eyes-closed HUD is one small phase glyph at about 40% opacity. The breath timeline is unchanged.
 - Voice on/off, music choice, and bus volumes persist in local storage (`breath-coach.voiceOn`, `breath-coach.musicChoice`, `breath-coach.volumes`).
@@ -45,6 +47,8 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 | Cue vs swell vs visual skew | Not measured on glasses |
 | Duck depth / timing on glasses speakers | Gain ramps exist in software. Perceived dip is unmeasured |
 | Music playback on glasses | Ocean oscillators and rain/piano `decodeAudioData` + looping `start(when)` are implemented. Not heard on hardware |
+| Ocean Drift crackle | Software now uses sine partials, a 90 Hz high-pass, lower summed gain, a short fade-in, and a filter sweep that does not cancel-and-jump. Glasses speakers still have to confirm the crackle is gone |
+| Swell hold levels | Inhale-hold drop and exhale-hold whoosh are scheduled in software. Perceived levels on glasses speakers are unmeasured |
 | Music fade in / fade out | Baseline fade-in and cooldown fade-out are scheduled gain ramps. Timing and level on glasses speakers are unmeasured |
 | Music voice selection | Phrases are matched in software. Glasses ASR for `music ocean` / `rain` / `piano` / `off`, and music-screen `ocean` / `rain` / `piano` / `none`, is unmeasured |
 | Music screen swipe focus | Focus index moves in software. Temple swipe on glasses is unmeasured |
@@ -62,7 +66,7 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 
 1. Package this branch, open a demo-signal session, swipe the temple for DBG.
 2. Confirm `audio: running` and that `AC` / `decode` / `start(when)` read `yes`. If any read `NO` or a `WARN` appears, note the line.
-3. During PACED, confirm a soft swell rises on INHALE, holds on box HOLD, and falls on EXHALE, in time with the ring.
+3. During PACED, confirm a soft swell rises on INHALE, drops to a lower level on the hold after inhale, falls on EXHALE, and keeps a quieter whoosh on the hold after exhale, in time with the ring. Confirm the swell loop does not click every two seconds.
 4. Confirm tap skip/stop and voice skip/stop/slower/faster still work.
 5. Record whether Simulator shows the wasm 404 / visuals-only warning (expected if issue #156 still applies).
 6. During the first three cycles, confirm “Breathe in” / “Hold” (box) / “Breathe out” land on the labels. Note DBG `cues:` path and the PLACEHOLDER lead line.
@@ -70,7 +74,7 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 8. Measure cue lead (play start vs boundary) and `SpeechAudioPlayer` start latency; record the numbers. Do not treat 200 ms / 80 ms as those measurements.
 9. Confirm summary speech still plays after the session (`speak()` path).
 10. On Connect, go through protocol and rounds, then the music screen. Confirm protocol and rounds no longer show the music chip row. Swipe to move focus among ocean, rain, piano, and none. From none, swipe forward and confirm focus wraps to ocean; from ocean, swipe back and confirm focus wraps to none. After moving focus away, confirm the previous item does not keep a border. Say `ocean`, `rain`, `piano`, and `none` and confirm each starts the session with that bed. Prefixed `music ocean` / `music rain` / `music piano` / `music off` should still work on protocol and rounds. Confirm the last choice is remembered.
-11. Start a session. Confirm the bed fades in during baseline, sits under the swell, dips under each cue, and fades out over cooldown. Mark any miss. Playback, fades, and voice selection stay **UNVERIFIED** until this glasses pass.
+11. Start a session. Confirm the bed fades in during baseline, sits under the swell, dips under each cue, and fades out over cooldown. With Ocean Drift selected, confirm the bed does not crackle and does not mask the breath swell. Mark any miss. Playback, fades, and voice selection stay **UNVERIFIED** until this glasses pass.
 12. During the session, tap VOICE / MUSIC / EYES and say `voice off`, `voice on`, `music off`, and `eyes closed`. Confirm a soft tick, not a spoken reply. Confirm skip/stop/slower/faster still work.
 13. In eyes-closed mode, confirm the HUD is one small phase glyph at about 40% opacity and that the swell still follows the same breath.
 14. Swipe the temple. Read scheduled boundary vs observed start, rolling mean, and max skew. Record numbers from the glasses. Under 50 ms and no 10-minute drift are device goals; this agent did not measure them.

@@ -30,19 +30,39 @@ export const NOISE_LOOP_SECONDS = 2;
 
 const GAIN_QUIET = 0.035;
 const GAIN_FULL = 0.2;
+/** Post-inhale hold. Lower than the inhale peak so the hold is not stuck loud. */
+export const GAIN_HOLD_IN = 0.09;
+/** Post-exhale hold whoosh. Audible, and slightly quieter than the inhale hold. */
+export const GAIN_HOLD_OUT = 0.058;
+/** How long the post-inhale hold takes to drop off the inhale peak. */
+export const HOLD_IN_DROP_MS = 400;
 const CUTOFF_DARK_HZ = 280;
 const CUTOFF_BRIGHT_HZ = 1500;
+const CUTOFF_HOLD_IN_HZ = 820;
+const CUTOFF_HOLD_OUT_HZ = 500;
 const TONE_HZ = 174;
 const TONE_GAIN = 0.012;
 const TIME_EPS_MS = 1e-3;
+/** Crossfade at the looping noise seam so the 2 s swell buffer does not click. */
+const NOISE_LOOP_FADE_SAMPLES_RATIO = 0.02;
 
-/** Ocean Drift pad partials — detuned, no pulse. */
-const OCEAN_DRONE_HZ = 55;
-const OCEAN_PAD_HZ = [110, 164.8, 220];
+/**
+ * Ocean Drift pad partials — detuned sines, no pulse.
+ * The old 55 Hz triangle bed crackled on the glasses path: sub-bass rattled
+ * small speakers, triangle partials aliased, summed voices ran hot into the
+ * swell, and the 18 s filter reset cancelled automation and jumped.
+ */
+export const OCEAN_DRONE_HZ = 98;
+const OCEAN_PAD_HZ = [147, 196, 247];
 const OCEAN_DETUNE_CENTS = [-7, 5, -4, 8];
+const OCEAN_DRONE_GAIN = 0.22;
+const OCEAN_PAD_GAIN = 0.09;
+export const OCEAN_HIGHPASS_HZ = 90;
 const OCEAN_FILTER_HZ = 520;
 const OCEAN_FILTER_SWEEP_HZ = 180;
 const OCEAN_FILTER_SWEEP_S = 18;
+export const OCEAN_GAIN = 0.38;
+const OCEAN_FADE_IN_S = 0.12;
 
 /** Mid of the brief's 9–12 dB duck. Linear gain = 10^(-dB/20). */
 export const DUCK_DEPTH_DB = 10.5;
@@ -148,42 +168,62 @@ export function probeLiveAudioContext(ctx) {
 
 /**
  * Target gain and low-pass cutoff at the start and end of a breath phase.
- * Inhale rises and brightens; holds stay; exhale falls and darkens.
+ * Inhale rises and brightens. The post-inhale hold drops off the peak and
+ * stays lower. Exhale falls and darkens. The post-exhale hold keeps a low
+ * whoosh, slightly quieter than the inhale hold.
+ *
+ * Neighbor phases can change the start/end so a hold does not jump.
  *
  * @param {string} phase
+ * @param {{ prevPhase?: string | null, nextPhase?: string | null }} [neighbors]
  * @returns {{ gain0: number, gain1: number, cutoff0: number, cutoff1: number }}
  */
-export function swellShapeForPhase(phase) {
+export function swellShapeForPhase(phase, neighbors = {}) {
+  const prevPhase = neighbors?.prevPhase || null;
+  const nextPhase = neighbors?.nextPhase || null;
   if (phase === BreathPhase.INHALE) {
+    const fromHoldOut = prevPhase === BreathPhase.HOLD_OUT;
     return {
-      gain0: GAIN_QUIET,
+      gain0: fromHoldOut ? GAIN_HOLD_OUT : GAIN_QUIET,
       gain1: GAIN_FULL,
-      cutoff0: CUTOFF_DARK_HZ,
+      cutoff0: fromHoldOut ? CUTOFF_HOLD_OUT_HZ : CUTOFF_DARK_HZ,
       cutoff1: CUTOFF_BRIGHT_HZ,
     };
   }
   if (phase === BreathPhase.HOLD_IN) {
     return {
-      gain0: GAIN_FULL,
-      gain1: GAIN_FULL,
-      cutoff0: CUTOFF_BRIGHT_HZ,
-      cutoff1: CUTOFF_BRIGHT_HZ,
+      gain0: GAIN_HOLD_IN,
+      gain1: GAIN_HOLD_IN,
+      cutoff0: CUTOFF_HOLD_IN_HZ,
+      cutoff1: CUTOFF_HOLD_IN_HZ,
     };
   }
   if (phase === BreathPhase.EXHALE) {
+    const fromHoldIn = prevPhase === BreathPhase.HOLD_IN;
+    const toHoldOut = nextPhase === BreathPhase.HOLD_OUT;
     return {
-      gain0: GAIN_FULL,
-      gain1: GAIN_QUIET,
-      cutoff0: CUTOFF_BRIGHT_HZ,
-      cutoff1: CUTOFF_DARK_HZ,
+      gain0: fromHoldIn ? GAIN_HOLD_IN : GAIN_FULL,
+      gain1: toHoldOut ? GAIN_HOLD_OUT : GAIN_QUIET,
+      cutoff0: fromHoldIn ? CUTOFF_HOLD_IN_HZ : CUTOFF_BRIGHT_HZ,
+      cutoff1: toHoldOut ? CUTOFF_HOLD_OUT_HZ : CUTOFF_DARK_HZ,
     };
   }
   return {
-    gain0: GAIN_QUIET,
-    gain1: GAIN_QUIET,
-    cutoff0: CUTOFF_DARK_HZ,
-    cutoff1: CUTOFF_DARK_HZ,
+    gain0: GAIN_HOLD_OUT,
+    gain1: GAIN_HOLD_OUT,
+    cutoff0: CUTOFF_HOLD_OUT_HZ,
+    cutoff1: CUTOFF_HOLD_OUT_HZ,
   };
+}
+
+/**
+ * HOLD_IN drop window. Short holds still fall, then the rest stays at the hold level.
+ * @param {{ start: number, end: number }} seg
+ */
+function holdInDropEndMs(seg) {
+  const dur = seg.end - seg.start;
+  const dropMs = Math.min(HOLD_IN_DROP_MS, Math.max(40, dur * 0.35));
+  return Math.min(seg.end, seg.start + dropMs);
 }
 
 function lerp(a, b, t) {
@@ -220,27 +260,79 @@ export function planSwellRamps(segments, fromMs, untilMs) {
   if (!Array.isArray(segments) || !Number.isFinite(fromMs) || !Number.isFinite(untilMs)) {
     return out;
   }
-  for (const seg of segments) {
-    if (!seg || !(seg.end > seg.start)) continue;
-    if (seg.end <= fromMs + TIME_EPS_MS) continue;
-    if (seg.start >= untilMs - TIME_EPS_MS) continue;
-    const shape = swellShapeForPhase(seg.phase);
-    const dur = seg.end - seg.start;
-    const rampFromMs = Math.max(fromMs, seg.start);
-    const progress = clamp01((rampFromMs - seg.start) / dur);
+  const pushStep = (seg, startMs, endMs, shape, keySuffix) => {
+    if (!(endMs > startMs)) return;
+    if (endMs <= fromMs + TIME_EPS_MS) return;
+    if (startMs >= untilMs - TIME_EPS_MS) return;
+    const dur = endMs - startMs;
+    const rampFromMs = Math.max(fromMs, startMs);
+    const progress = clamp01((rampFromMs - startMs) / dur);
     out.push({
-      key: `${seg.start}:${seg.end}:${seg.phase}:${seg.rateBpm ?? ''}`,
+      key: `${startMs}:${endMs}:${seg.phase}:${seg.rateBpm ?? ''}${keySuffix || ''}`,
       phase: seg.phase,
-      startMs: seg.start,
-      endMs: seg.end,
+      startMs,
+      endMs,
       rampFromMs,
       gainFrom: lerp(shape.gain0, shape.gain1, progress),
       gainTo: shape.gain1,
       cutoffFrom: lerp(shape.cutoff0, shape.cutoff1, progress),
       cutoffTo: shape.cutoff1,
     });
+  };
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (!seg || !(seg.end > seg.start)) continue;
+    const prevPhase = i > 0 ? segments[i - 1]?.phase : null;
+    const nextPhase = i + 1 < segments.length ? segments[i + 1]?.phase : null;
+    if (seg.phase === BreathPhase.HOLD_IN) {
+      const dropEnd = holdInDropEndMs(seg);
+      pushStep(
+        seg,
+        seg.start,
+        dropEnd,
+        {
+          gain0: GAIN_FULL,
+          gain1: GAIN_HOLD_IN,
+          cutoff0: CUTOFF_BRIGHT_HZ,
+          cutoff1: CUTOFF_HOLD_IN_HZ,
+        },
+        ':drop',
+      );
+      pushStep(
+        seg,
+        dropEnd,
+        seg.end,
+        swellShapeForPhase(BreathPhase.HOLD_IN),
+        ':hold',
+      );
+      continue;
+    }
+    pushStep(
+      seg,
+      seg.start,
+      seg.end,
+      swellShapeForPhase(seg.phase, { prevPhase, nextPhase }),
+    );
   }
   return out;
+}
+
+/**
+ * Crossfade the tail of a looping buffer into its head so the seam does not click.
+ * @param {Float32Array} channel
+ */
+export function sealNoiseLoop(channel) {
+  if (!channel || channel.length < 8) return channel;
+  const fade = Math.max(4, Math.min(Math.floor(channel.length * NOISE_LOOP_FADE_SAMPLES_RATIO), Math.floor(channel.length / 4)));
+  const n = channel.length;
+  for (let i = 0; i < fade; i++) {
+    const t = i / fade;
+    const tail = n - fade + i;
+    channel[tail] = channel[tail] * (1 - t) + channel[i] * t;
+  }
+  channel[n - 1] = channel[0];
+  return channel;
 }
 
 /**
@@ -268,6 +360,7 @@ export function fillOceanNoise(channel, rand = Math.random) {
     b6 = white * 0.115926;
     channel[i] = pink * 0.11;
   }
+  sealNoiseLoop(channel);
 }
 
 /**
@@ -430,6 +523,7 @@ export class AudioEngine {
     this._musicLoading = false;
     this._oceanNodes = [];
     this._oceanFilter = null;
+    this._oceanHighpass = null;
     this._oceanGain = null;
     this._oceanSweepTimer = null;
     this._skippedBaseline = false;
@@ -941,6 +1035,14 @@ export class AudioEngine {
     }
     const ctx = this.ctx;
     const now = ctx.currentTime;
+    this._oceanHighpass = ctx.createBiquadFilter();
+    this._oceanHighpass.type = 'highpass';
+    try {
+      this._oceanHighpass.frequency.value = OCEAN_HIGHPASS_HZ;
+      if (this._oceanHighpass.Q) this._oceanHighpass.Q.value = 0.7;
+    } catch {
+      /* ignore */
+    }
     this._oceanFilter = ctx.createBiquadFilter();
     this._oceanFilter.type = 'lowpass';
     try {
@@ -949,14 +1051,17 @@ export class AudioEngine {
     } catch {
       /* ignore */
     }
-    this._oceanGain = makeGain(ctx, 0.55);
+    this._oceanGain = makeGain(ctx, 0);
+    this._oceanHighpass.connect(this._oceanFilter);
     this._oceanFilter.connect(this._oceanGain);
     this._oceanGain.connect(this.musicBus);
+    paramSet(this._oceanGain.gain, 0, now);
+    paramRamp(this._oceanGain.gain, OCEAN_GAIN, now + OCEAN_FADE_IN_S);
 
     const freqs = [OCEAN_DRONE_HZ, ...OCEAN_PAD_HZ];
     freqs.forEach((hz, i) => {
       const osc = ctx.createOscillator();
-      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.type = 'sine';
       try {
         osc.frequency.value = hz;
       } catch {
@@ -967,9 +1072,9 @@ export class AudioEngine {
       } catch {
         /* ignore */
       }
-      const g = makeGain(ctx, i === 0 ? 0.35 : 0.12);
+      const g = makeGain(ctx, i === 0 ? OCEAN_DRONE_GAIN : OCEAN_PAD_GAIN);
       osc.connect(g);
-      g.connect(this._oceanFilter);
+      g.connect(this._oceanHighpass);
       osc.start(now);
       this._oceanNodes.push(osc, g);
     });
@@ -983,10 +1088,22 @@ export class AudioEngine {
       this._oceanSweepTimer = null;
       if (this._closed || !this._oceanFilter?.frequency || !this.ctx) return;
       const now = this.ctx.currentTime;
+      const freq = this._oceanFilter.frequency;
+      const current = typeof freq.value === 'number' ? freq.value : OCEAN_FILTER_HZ;
       const up = OCEAN_FILTER_HZ + OCEAN_FILTER_SWEEP_HZ;
-      paramSet(this._oceanFilter.frequency, OCEAN_FILTER_HZ, now);
-      paramRamp(this._oceanFilter.frequency, up, now + OCEAN_FILTER_SWEEP_S / 2);
-      paramRamp(this._oceanFilter.frequency, OCEAN_FILTER_HZ, now + OCEAN_FILTER_SWEEP_S);
+      // Anchor at the live cutoff. cancelScheduledValues + a jump back to
+      // 520 Hz clicked whenever the 18 s timer fired early or late.
+      try {
+        if (typeof freq.setValueAtTime === 'function') {
+          freq.setValueAtTime(current, now);
+        } else {
+          freq.value = current;
+        }
+      } catch {
+        /* ignore */
+      }
+      paramRamp(freq, up, now + OCEAN_FILTER_SWEEP_S / 2);
+      paramRamp(freq, OCEAN_FILTER_HZ, now + OCEAN_FILTER_SWEEP_S);
       this._oceanSweepTimer = this._schedule(sweep, OCEAN_FILTER_SWEEP_S * 1000);
     };
     sweep();
@@ -1015,6 +1132,7 @@ export class AudioEngine {
     }
     this._oceanNodes = [];
     this._oceanFilter = null;
+    this._oceanHighpass = null;
     this._oceanGain = null;
   }
 
