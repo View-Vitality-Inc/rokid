@@ -4,7 +4,7 @@
  *
  * Temple (no touchscreen — bindtap unusable):
  * - Connect: swipe cycles focus demo|pair|dbg; Enter activates.
- * - Session: swipe toggles DBG only.
+ * - Session: forward swipe cycles voice|music|eyes focus; back swipe toggles DBG.
  * Never map GlobalHook or Backspace (1-finger double-tap Back → host).
  */
 import {
@@ -19,6 +19,9 @@ export const TEMPLE_SWIPE_DEBOUNCE_MS = 300;
 
 /** Connect page temple focus targets (swipe cycles; Enter activates). */
 export const CONNECT_FOCUS_TARGETS = Object.freeze(['demo', 'pair', 'dbg']);
+
+/** Session chips a forward temple swipe can focus. Empty string means none. */
+export const SESSION_CTRL_TARGETS = Object.freeze(['voice', 'music', 'eyes']);
 
 /**
  * @param {any} event
@@ -73,6 +76,21 @@ export function cycleConnectFocus(current, delta, targets = CONNECT_FOCUS_TARGET
   if (i < 0) i = 0;
   const next = (i + delta + list.length * 10) % list.length;
   return list[next];
+}
+
+/**
+ * Forward session swipe: none → voice → music → eyes → none.
+ * Returning to none keeps temple Enter available for the two-stage stop.
+ * @param {string} current
+ * @param {readonly string[]} [targets]
+ * @returns {string}
+ */
+export function cycleSessionCtrlFocus(current, targets = SESSION_CTRL_TARGETS) {
+  const chips = targets.length ? targets : SESSION_CTRL_TARGETS;
+  const list = ['', ...chips];
+  let i = list.indexOf(current || '');
+  if (i < 0) i = 0;
+  return list[(i + 1) % list.length];
 }
 
 /**

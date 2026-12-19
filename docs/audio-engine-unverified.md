@@ -18,7 +18,7 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded.
 - Catalog choice is stored locally and selected on the connect / protocol screen, or by voice (`music ocean`, `music rain`, `music piano`, `music off`).
 - Ocean Drift is generated. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
-- Session voice: `voice off`, `voice on`, `music off`, `eyes closed`. Each is confirmed with a soft Web Audio tick, not speech. Tap chips keep the same actions.
+- Session voice: `voice off`, `voice on`, `music off`, `eyes closed`. Each is confirmed with a soft Web Audio tick, not speech. Tap chips keep the same actions. Forward temple swipe cycles focus across voice, music, and eyes; Enter activates the focused chip. Back temple swipe still opens the debug overlay.
 - Eyes-closed HUD is one small phase glyph at about 40% opacity. The breath timeline is unchanged.
 - Voice on/off, music choice, and bus volumes persist in local storage (`breath-coach.voiceOn`, `breath-coach.musicChoice`, `breath-coach.volumes`).
 - Temple-swipe DBG overlay lists scheduled cue boundary vs observed audio start, plus rolling mean and max start skew. Observation is software-only (analyser onset, audio-clock `when`, or SpeechAudioPlayer `play()`). Under 50 ms is a **device goal**, not a result from this agent.
