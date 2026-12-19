@@ -39,6 +39,8 @@ import {
 import {
   MUSIC_CHOICES,
   loadMusicChoice,
+  moveMusicFocus,
+  musicChoiceIndex,
   musicChoiceMeta
 } from '../../lib/music-catalog.js';
 import { saveSessionMusicChoice } from '../../lib/session-prefs.js';
@@ -131,7 +133,8 @@ export default {
     rssiRing3On: false,
     musicChoices: MUSIC_CHOICES,
     musicChoice: 'none',
-    musicLabel: 'None'
+    musicLabel: 'None',
+    musicFocusIdx: 3
   },
 
   onLoad() {
@@ -451,15 +454,21 @@ export default {
         this._confirmProtocol();
       } else if (this.data.selectPhase === 'rounds') {
         this._confirmRounds();
+      } else if (this.data.selectPhase === 'music') {
+        this._confirmMusic();
       } else if (this.data.connState === 'connected') {
         this._activatePrimary();
       }
       return;
     }
     if (cmd === 'next') {
-      // Voice "next" → same as tap NEXT on protocol select
+      // Voice "next" → same as tap NEXT on protocol / rounds
       if (this.data.selectPhase === 'protocol') {
         this._confirmProtocol();
+      } else if (this.data.selectPhase === 'rounds') {
+        this._confirmRounds();
+      } else if (this.data.selectPhase === 'music') {
+        this._confirmMusic();
       }
       return;
     }
@@ -477,7 +486,17 @@ export default {
       if (idx >= 0) this._selectProtocolRow(idx);
       return;
     }
+    if (cmd && cmd.indexOf('music-screen:') === 0) {
+      // Bare "ocean" / "rain" / "piano" / "none": select and advance.
+      if (this.data.selectPhase !== 'music') return;
+      this._confirmMusic(cmd.slice('music-screen:'.length));
+      return;
+    }
     if (cmd && cmd.indexOf('music:') === 0) {
+      if (this.data.selectPhase === 'music') {
+        this._confirmMusic(cmd.slice('music:'.length));
+        return;
+      }
       if (this.data.selectPhase !== 'protocol' && this.data.selectPhase !== 'rounds') return;
       this._applyMusicChoice(cmd.slice('music:'.length), true);
       return;
@@ -635,7 +654,32 @@ export default {
       selectedProtocolCycleS: proto.cycleS,
       roundsEstimate: formatEstimate(rounds, proto.cycleS),
       roundsBoundary: '',
-      selectHint: 'Swipe to adjust \u00B7 Click to begin \u00B7 Double-click back',
+      selectHint: 'Swipe to adjust \u00B7 Click for music \u00B7 Double-click back',
+      heading: 'Rounds',
+      subheading: proto.id + ' \u00B7 ' + proto.cycleS + 's per round'
+    });
+  },
+
+  _enterMusicPhase() {
+    this._selectArmedAt = Date.now();
+    const proto = BOX_PROTOCOLS[this.data.protocolIdx];
+    const focus = musicChoiceIndex(this.data.musicChoice);
+    this.setData({
+      selectPhase: 'music',
+      musicFocusIdx: focus,
+      selectHint: 'Swipe to focus \u00B7 Click to begin \u00B7 Double-click back',
+      heading: 'Music',
+      subheading: proto.id + ' \u00B7 ' + String(this.data.rounds) + ' rounds'
+    });
+  },
+
+  _backToRoundsPhase() {
+    this._selectArmedAt = Date.now();
+    const proto = BOX_PROTOCOLS[this.data.protocolIdx];
+    this.setData({
+      selectPhase: 'rounds',
+      roundsBoundary: '',
+      selectHint: 'Swipe to adjust \u00B7 Click for music \u00B7 Double-click back',
       heading: 'Rounds',
       subheading: proto.id + ' \u00B7 ' + proto.cycleS + 's per round'
     });
@@ -729,6 +773,26 @@ export default {
   },
 
   _confirmRounds() {
+    this._enterMusicPhase();
+  },
+
+  _moveMusicFocus(delta) {
+    const next = moveMusicFocus(this.data.musicFocusIdx, delta);
+    if (next === this.data.musicFocusIdx) return;
+    this.setData({ musicFocusIdx: next });
+  },
+
+  _focusedMusicId() {
+    const idx = moveMusicFocus(this.data.musicFocusIdx, 0);
+    const choice = MUSIC_CHOICES[idx] || MUSIC_CHOICES[MUSIC_CHOICES.length - 1];
+    return choice.id;
+  },
+
+  _confirmMusic(id) {
+    // bindtap passes an event object; only a catalog id string is a choice.
+    const choice = typeof id === 'string' && id ? id : this._focusedMusicId();
+    this._applyMusicChoice(choice, true);
+    this.setData({ musicFocusIdx: musicChoiceIndex(choice) });
     this._kickSpeech();
     this.beginBreathing();
   },
@@ -751,6 +815,14 @@ export default {
       ? e.currentTarget.dataset.id
       : e;
     this._applyMusicChoice(id, true);
+  },
+
+  _selectMusicScreenChip(e) {
+    if (this.data.selectPhase !== 'music') return;
+    var id = e && e.currentTarget && e.currentTarget.dataset
+      ? e.currentTarget.dataset.id
+      : e;
+    this._confirmMusic(id);
   },
 
   _selectProtocolRow(idx) {
@@ -781,6 +853,8 @@ export default {
         this._confirmProtocol();
       } else if (this.data.selectPhase === 'rounds') {
         this._confirmRounds();
+      } else if (this.data.selectPhase === 'music') {
+        this._confirmMusic();
       } else {
         this._initProtocolPhase();
       }
@@ -930,7 +1004,7 @@ export default {
     if (proto) {
       url += '&protocol=' + proto.id + '&rounds=' + String(rounds);
     }
-    url += '&music=' + encodeURIComponent(this.data.musicChoice || loadMusicChoice(this._storage));
+    url += '&music=' + encodeURIComponent(loadMusicChoice(this._storage) || this.data.musicChoice || 'none');
     this._speech?.stop?.();
     wx.navigateTo({ url: url });
   },
@@ -1025,14 +1099,16 @@ export default {
 
     if (code === 'GlobalHook') return;
 
-    // --- Protocol / rounds selection phases ---
+    // --- Protocol / rounds / music selection phases ---
     var phase = this.data.selectPhase;
-    if (phase === 'protocol' || phase === 'rounds') {
+    if (phase === 'protocol' || phase === 'rounds' || phase === 'music') {
       if (this._isPhantom()) return;
 
       if (code === 'Backspace') {
         try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
-        if (phase === 'rounds') {
+        if (phase === 'music') {
+          this._backToRoundsPhase();
+        } else if (phase === 'rounds') {
           this._backToProtocolPhase();
         } else {
           // Protocol phase → abandon setup, go back to home
@@ -1051,6 +1127,9 @@ export default {
         if (phase === 'protocol') {
           // ArrowUp = previous protocol, ArrowDown = next protocol
           this._moveProtocol(isUp ? -1 : 1);
+        } else if (phase === 'music') {
+          // ArrowUp = previous music option, ArrowDown = next music option
+          this._moveMusicFocus(isUp ? -1 : 1);
         } else {
           // ArrowUp = increase rounds, ArrowDown = decrease rounds
           this._adjustRounds(isUp ? 1 : -1);
@@ -1065,6 +1144,8 @@ export default {
         this._lastEnterAt = enterNow;
         if (phase === 'protocol') {
           this._confirmProtocol();
+        } else if (phase === 'music') {
+          this._confirmMusic();
         } else {
           this._confirmRounds();
         }
@@ -1203,19 +1284,38 @@ export default {
     </view>
   </view>
 
+  <!-- ===== Music selection phase (after rounds) ===== -->
+  <view class="music-band" ink:if="{{selectPhase === 'music'}}">
+    <view class="music-list">
+      <view ink:for="{{musicChoices}}" ink:key="id" class="music-option {{musicFocusIdx === index ? 'music-option-focus' : ''}} {{musicChoice === item.id ? 'music-option-active' : ''}}" bindtap="_selectMusicScreenChip" data-id="{{item.id}}">
+        <view class="proto-marker">
+          <view ink:if="{{musicFocusIdx === index}}" class="proto-marker-active"></view>
+        </view>
+        <text class="music-option-text {{musicFocusIdx === index ? 'music-option-text-focus' : ''}}">{{item.shortLabel}}</text>
+      </view>
+    </view>
+  </view>
+
   <!-- Band: flex gap (negative space) -->
   <view class="flex-gap"></view>
 
-  <!-- Band: NEXT mid-screen (protocol phase) — tap / voice "next" / temple Enter -->
+  <!-- Band: NEXT mid-screen (protocol / rounds) — tap / voice "next" / temple Enter -->
   <view class="cta-row" ink:if="{{selectPhase === 'protocol'}}">
     <view class="cta" bindtap="_confirmProtocol">
       <text class="cta-text">NEXT</text>
     </view>
   </view>
 
-  <!-- Band: BEGIN mid-screen (rounds phase) -->
+  <!-- Rounds NEXT opens the music screen (swipes on rounds change the count). -->
   <view class="cta-row" ink:if="{{selectPhase === 'rounds'}}">
     <view class="cta" bindtap="_confirmRounds">
+      <text class="cta-text">NEXT</text>
+    </view>
+  </view>
+
+  <!-- Band: BEGIN mid-screen (music phase) -->
+  <view class="cta-row" ink:if="{{selectPhase === 'music'}}">
+    <view class="cta" bindtap="_confirmMusic">
       <text class="cta-text">BEGIN</text>
     </view>
   </view>
@@ -1496,6 +1596,47 @@ export default {
   color: #40ff5e;
 }
 
+/* ===== Music selection (after rounds) ===== */
+.music-band {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.music-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.music-option {
+  min-height: 32px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  padding: 2px 12px;
+  box-sizing: border-box;
+}
+.music-option-focus {
+  border-color: rgba(64,255,94,0.72);
+}
+.music-option-active {
+  border-color: #40ff5e;
+}
+.music-option-text {
+  margin-left: 12px;
+  font-size: 16px;
+  font-weight: 500;
+  font-family: monospace;
+  color: rgba(64,255,94,0.48);
+}
+.music-option-text-focus {
+  font-size: 20px;
+  color: #40ff5e;
+}
+
 /* ===== Rounds adjustment ===== */
 .rounds-band {
   width: 100%;
@@ -1542,7 +1683,7 @@ export default {
   min-height: 0;
 }
 
-/* Band: CTA button — 44px (pair / protocol NEXT / rounds BEGIN) */
+/* Band: CTA button — 44px (pair / protocol NEXT / rounds NEXT / music BEGIN) */
 .cta-row {
   height: 44px;
   display: flex;

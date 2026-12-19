@@ -16,7 +16,7 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - Cue playback fallback: `synthesize` + `decodeAudioData` + `start(when)` → timed `SpeechAudioPlayer.play()` → no voice (swell and visuals still run).
 - Cue lead time is a **PLACEHOLDER** (`PLACEHOLDER_CUE_LEAD_MS` = 200), not a glasses measurement. Call `setMeasuredCueLeadMs()` after a device reading.
 - Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded.
-- Catalog choice is stored locally and selected on the connect / protocol screen, or by voice (`music ocean`, `music rain`, `music piano`, `music off`).
+- Catalog choice is stored locally. Protocol and rounds still show the music chip row. After rounds, a music screen lists ocean, rain, piano, and none as selectable buttons. Temple swipe moves focus; voice `ocean` / `rain` / `piano` / `none` selects that option and starts the session. Prefixed phrases (`music ocean`, `music rain`, `music piano`, `music off`) still work.
 - Ocean Drift is generated. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
 - Session voice: `voice off`, `voice on`, `music off`, `eyes closed`. Each is confirmed with a soft Web Audio tick, not speech. Tap chips keep the same actions.
 - Eyes-closed HUD is one small phase glyph at about 40% opacity. The breath timeline is unchanged.
@@ -46,7 +46,9 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 | Duck depth / timing on glasses speakers | Gain ramps exist in software. Perceived dip is unmeasured |
 | Music playback on glasses | Ocean oscillators and rain/piano `decodeAudioData` + looping `start(when)` are implemented. Not heard on hardware |
 | Music fade in / fade out | Baseline fade-in and cooldown fade-out are scheduled gain ramps. Timing and level on glasses speakers are unmeasured |
-| Music voice selection | Phrases are matched in software. Glasses ASR for `music ocean` / `rain` / `piano` / `off` is unmeasured |
+| Music voice selection | Phrases are matched in software. Glasses ASR for `music ocean` / `rain` / `piano` / `off`, and music-screen `ocean` / `rain` / `piano` / `none`, is unmeasured |
+| Music screen swipe focus | Focus index moves in software. Temple swipe on glasses is unmeasured |
+| Music screen voice select and advance | Bare words select and navigate in page logic. Glasses ASR and the advance to session are unmeasured |
 | Rain / piano loop seam | Offline crossfade only. Loop click on glasses speakers is unmeasured |
 | Session ASR: `voice off` / `voice on` / `music off` / `eyes closed` | Phrases match in software. Glasses recognition is unmeasured |
 | Confirm tick timbre / level | Generated sine burst on the master bus. Not heard on hardware |
@@ -67,7 +69,7 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 7. Confirm later cycles thin, then only change lines (“Slower now”, “Last round”, “Let your breath settle”).
 8. Measure cue lead (play start vs boundary) and `SpeechAudioPlayer` start latency; record the numbers. Do not treat 200 ms / 80 ms as those measurements.
 9. Confirm summary speech still plays after the session (`speak()` path).
-10. On Connect, pick each music chip and confirm the last choice is remembered. Say `music ocean`, `music rain`, `music piano`, and `music off`.
+10. On Connect, go through protocol and rounds, then the music screen. Swipe to move focus among ocean, rain, piano, and none. Say `ocean`, `rain`, `piano`, and `none` and confirm each starts the session with that bed. Prefixed `music ocean` / `music rain` / `music piano` / `music off` should still work. Confirm the last choice is remembered.
 11. Start a session. Confirm the bed fades in during baseline, sits under the swell, dips under each cue, and fades out over cooldown. Mark any miss. Playback, fades, and voice selection stay **UNVERIFIED** until this glasses pass.
 12. During the session, tap VOICE / MUSIC / EYES and say `voice off`, `voice on`, `music off`, and `eyes closed`. Confirm a soft tick, not a spoken reply. Confirm skip/stop/slower/faster still work.
 13. In eyes-closed mode, confirm the HUD is one small phase glyph at about 40% opacity and that the swell still follows the same breath.
