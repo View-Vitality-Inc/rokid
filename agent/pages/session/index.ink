@@ -17,6 +17,11 @@ import {
   getCanvasContext
 } from '../../lib/session-graph-draw.js';
 import { BOX_PROTOCOLS } from '../../lib/constants.js';
+import {
+  cosineEase,
+  createBreathClock,
+  labelForBreathPhase
+} from '../../lib/breath-timeline.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { exitAgent } from '../../adapters/exit-agent.js';
 import {
@@ -87,6 +92,7 @@ export default {
     if (app?.globalData) app.globalData.bleDevice = null;
     this._mode = mode;
     this._lastError = null;
+    this._breathClock = createBreathClock();
     this._rafId = null;
     this._graphTimer = null;
     this._graphs = new SessionGraphModel();
@@ -118,14 +124,16 @@ export default {
   },
 
   _initSource(mode, scenario, bleDevice) {
+    const now = () => this._breathClock.now();
     const source =
       mode === 'ble'
-        ? new BleHeartRateSource({ device: bleDevice, allowPicker: false })
-        : new MockHeartRateSource({ scenario });
+        ? new BleHeartRateSource({ device: bleDevice, allowPicker: false, now })
+        : new MockHeartRateSource({ scenario, now });
     this._source = source;
     const self = this;
     const orchOpts = {
       source,
+      now,
       onUpdate(snap) {
         self._applySnap(snap);
       }
@@ -187,7 +195,8 @@ export default {
   _armUiTick() {
     const tick = () => {
       if (!this._orch || this._orch._ended) return;
-      this._orch._tickPacer(0.25);
+      // Logic tick reads the clock; it does not add 250ms into the breath.
+      this._orch.pulse();
       this._applySnap(this._orch.snapshot());
       this._uiTimer = setTimeout(tick, 250);
     };
@@ -210,7 +219,7 @@ export default {
     if (!this._graphsMounted) return;
     const ctx = getCanvasContext(GRAPH_CANVAS_ID, this);
     if (!ctx) return;
-    const frame = this._graphs.frame(Date.now());
+    const frame = this._graphs.frame(this._sessionNow());
     try {
       drawDualSessionGraphs(ctx, {
         width: GRAPH_W,
@@ -296,6 +305,12 @@ export default {
     }
   },
 
+  _sessionNow() {
+    if (this._orch && typeof this._orch.now === 'function') return this._orch.now();
+    if (this._breathClock) return this._breathClock.now();
+    return Date.now();
+  },
+
   _drawBreathRing() {
     const ctx = wx.createCanvasContext('breathCanvas');
     if (!ctx) return;
@@ -308,23 +323,12 @@ export default {
     const baseR = 5;
     const maxR = 12;
 
-    let phase = 0;
-    let inhaling = false;
-    let holdingIn = false;
-    let exhaling = false;
-    let holdingOut = false;
-    let isBox = false;
-    if (this._orch && !this._orch._ended) {
-      const snap = this._orch.snapshot();
-      const pacer = snap.pacer;
-      if (pacer) {
-        phase = pacer.phase || 0;
-        inhaling = pacer.inhaling;
-        holdingIn = pacer.holdingIn;
-        exhaling = pacer.exhaling;
-        holdingOut = pacer.holdingOut;
-        isBox = this._protocolOpts != null;
-      }
+    let breathPhase = 'INHALE';
+    let progress = 0;
+    if (this._orch && !this._orch._ended && this._orch.timeline) {
+      const at = this._orch.timeline.at(this._sessionNow());
+      breathPhase = at.phase;
+      progress = at.progress;
     }
 
     ctx.clearRect(0, 0, w, h);
@@ -332,57 +336,27 @@ export default {
     let r;
     let strokeStyle;
     let lineWidth;
-    let label;
+    const eased = cosineEase(progress);
+    let label = labelForBreathPhase(breathPhase);
 
-    if (isBox) {
-      // Box breathing 4-phase visual:
-      // inhale — Flower of Life expands from baseR to maxR (sinusoidal)
-      // hold-in — static at maxR (no expansion/contraction)
-      // exhale — Flower of Life contracts from maxR to baseR (sinusoidal)
-      // hold-out — static at baseR (no expansion/contraction)
-      if (inhaling) {
-        // Phase 0→b1 within inhale segment: 0→1 sinusoidal
-        var inhaleFrac = this._protocolOpts.inhaleS / (this._protocolOpts.inhaleS + this._protocolOpts.holdInS + this._protocolOpts.exhaleS + this._protocolOpts.holdOutS);
-        var localT = Math.min(1, phase / inhaleFrac);
-        var t = 0.5 * (1 - Math.cos(localT * Math.PI));
-        r = baseR + (maxR - baseR) * t;
-        strokeStyle = 'rgba(64,255,94,1)';
-        lineWidth = 2;
-        label = 'INHALE';
-      } else if (holdingIn) {
-        r = maxR;
-        strokeStyle = 'rgba(64,255,94,0.72)';
-        lineWidth = 1;
-        label = 'HOLD';
-      } else if (exhaling) {
-        // Exhale segment: contract from maxR to baseR
-        var b1 = this._protocolOpts.inhaleS / this._protocolOpts.inhaleS;
-        var b2 = (this._protocolOpts.inhaleS + this._protocolOpts.holdInS) / (this._protocolOpts.inhaleS + this._protocolOpts.holdInS + this._protocolOpts.exhaleS + this._protocolOpts.holdOutS);
-        var b3 = b2 + this._protocolOpts.exhaleS / (this._protocolOpts.inhaleS + this._protocolOpts.holdInS + this._protocolOpts.exhaleS + this._protocolOpts.holdOutS);
-        var exhaleStart = b2;
-        var exhaleEnd = b3;
-        var exhaleLocalT = Math.min(1, Math.max(0, (phase - exhaleStart) / (exhaleEnd - exhaleStart)));
-        var t2 = 0.5 * (1 - Math.cos(exhaleLocalT * Math.PI));
-        r = maxR - (maxR - baseR) * t2;
-        strokeStyle = 'rgba(64,255,94,0.72)';
-        lineWidth = 1;
-        label = 'EXHALE';
-      } else {
-        // hold-out — static at baseR
-        r = baseR;
-        strokeStyle = 'rgba(64,255,94,0.48)';
-        lineWidth = 1;
-        label = 'HOLD';
-      }
+    // Ease radius with a cosine inside each phase so holds stay still
+    // and labels switch when the phase changes.
+    if (breathPhase === 'INHALE') {
+      r = baseR + (maxR - baseR) * eased;
+      strokeStyle = 'rgba(64,255,94,1)';
+      lineWidth = 2;
+    } else if (breathPhase === 'HOLD_IN') {
+      r = maxR;
+      strokeStyle = 'rgba(64,255,94,0.72)';
+      lineWidth = 1;
+    } else if (breathPhase === 'EXHALE') {
+      r = maxR - (maxR - baseR) * eased;
+      strokeStyle = 'rgba(64,255,94,0.72)';
+      lineWidth = 1;
     } else {
-      // Original adaptive 2-phase: sinusoidal inhale/exhale
-      const t = 0.5 * (1 - Math.cos(phase * Math.PI * 2));
-      r = baseR + (maxR - baseR) * t;
-      strokeStyle = inhaling
-        ? 'rgba(64,255,94,1)'
-        : 'rgba(64,255,94,0.72)';
-      lineWidth = inhaling ? 2 : 1;
-      label = inhaling ? 'INHALE' : 'EXHALE';
+      r = baseR;
+      strokeStyle = 'rgba(64,255,94,0.48)';
+      lineWidth = 1;
     }
 
     ctx.lineWidth = lineWidth;
@@ -425,7 +399,7 @@ export default {
     const sampleT =
       this._source?.getLastSample?.()?.t != null
         ? this._source.getLastSample().t
-        : Date.now();
+        : this._sessionNow();
     // Flat HRV until first valid RMSSD (enough cleaned RR pairs).
     const hrvEstablishing = snap.rmssd == null || !Number.isFinite(snap.rmssd);
     this._graphs?.ingest(

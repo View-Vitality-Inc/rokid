@@ -87,6 +87,47 @@ export class AdaptivePacer {
   }
 
   /**
+   * Cycle length in seconds at an arbitrary rate (timeline generation).
+   * @param {number} [rateBpm]
+   */
+  cycleSecondsAt(rateBpm = this.rateBpm) {
+    const rate = rateBpm > 0 ? rateBpm : this.rateBpm;
+    return 60 / rate;
+  }
+
+  /**
+   * Absolute-time segments for one adaptive cycle: INHALE then EXHALE.
+   * Adaptive cadence has no holds; HOLD_* phases are omitted (zero length).
+   * @param {number} startMs
+   * @param {number} cycleIndex
+   * @param {number} [rateBpm]
+   * @returns {{ phase: string, start: number, end: number, cycleIndex: number, rateBpm: number }[]}
+   */
+  generateCycle(startMs, cycleIndex, rateBpm = this.rateBpm) {
+    const rate = rateBpm > 0 ? rateBpm : this.rateBpm;
+    const cycleMs = this.cycleSecondsAt(rate) * 1000;
+    const inhaleMs = cycleMs * this.inhaleFraction;
+    const inhaleEnd = startMs + inhaleMs;
+    const cycleEnd = startMs + cycleMs;
+    return [
+      {
+        phase: 'INHALE',
+        start: startMs,
+        end: inhaleEnd,
+        cycleIndex,
+        rateBpm: rate,
+      },
+      {
+        phase: 'EXHALE',
+        start: inhaleEnd,
+        end: cycleEnd,
+        cycleIndex,
+        rateBpm: rate,
+      },
+    ];
+  }
+
+  /**
    * Apply adaptation rules on a fixed tick.
    * @param {{
    *   t: number,
@@ -249,6 +290,47 @@ export class BoxPacer {
     if (period <= 0) return this.snapshot();
     this.phase = (this.phase + dtSec / period) % 1;
     return this.snapshot();
+  }
+
+  /**
+   * Box cycle length is fixed; rate argument is ignored.
+   * @param {number} [_rateBpm]
+   */
+  cycleSecondsAt(_rateBpm) {
+    return this.cycleSeconds();
+  }
+
+  /**
+   * Absolute-time segments for one box cycle.
+   * Zero-length holds are omitted so the schedule stays contiguous.
+   * @param {number} startMs
+   * @param {number} cycleIndex
+   * @param {number} [_rateBpm]
+   * @returns {{ phase: string, start: number, end: number, cycleIndex: number, rateBpm: number }[]}
+   */
+  generateCycle(startMs, cycleIndex, _rateBpm) {
+    const rate = this.rateBpm;
+    const parts = [
+      ['INHALE', this.inhaleS],
+      ['HOLD_IN', this.holdInS],
+      ['EXHALE', this.exhaleS],
+      ['HOLD_OUT', this.holdOutS],
+    ];
+    const segs = [];
+    let t = startMs;
+    for (const [phase, durS] of parts) {
+      if (!(durS > 0) || !Number.isFinite(durS)) continue;
+      const end = t + durS * 1000;
+      segs.push({
+        phase,
+        start: t,
+        end,
+        cycleIndex,
+        rateBpm: rate,
+      });
+      t = end;
+    }
+    return segs;
   }
 
   snapshot() {
