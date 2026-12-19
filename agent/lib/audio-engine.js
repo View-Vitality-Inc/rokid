@@ -1,8 +1,10 @@
 /**
  * Web Audio engine for Breath Coach: master bus, swell / voice / music gains,
- * generated ocean swell, and a lookahead scheduler on the audio clock.
+ * generated ocean swell, music-bus ducking, and a lookahead scheduler on the
+ * audio clock.
  *
- * Milestone B only — no cue bank, music catalog, or eyes-closed controls.
+ * Milestone C adds ducking ramps on the music bus even when no track is loaded.
+ * Music catalog and eyes-closed controls are later milestones.
  * Wellness and guided breathing only. Not a medical device.
  */
 
@@ -24,6 +26,20 @@ const CUTOFF_BRIGHT_HZ = 1500;
 const TONE_HZ = 174;
 const TONE_GAIN = 0.012;
 const TIME_EPS_MS = 1e-3;
+
+/** Mid of the brief's 9–12 dB duck. Linear gain = 10^(-dB/20). */
+export const DUCK_DEPTH_DB = 10.5;
+export const DUCK_ATTACK_S = 0.08;
+export const DUCK_RELEASE_S = 0.12;
+
+/**
+ * Convert a positive dB duck into a linear gain multiplier.
+ * @param {number} db
+ */
+export function duckGainFromDb(db) {
+  const depth = Number.isFinite(db) ? db : DUCK_DEPTH_DB;
+  return Math.pow(10, -Math.abs(depth) / 20);
+}
 
 /**
  * Feature-detect the Web Audio pieces Milestone B (and later C) need.
@@ -346,6 +362,10 @@ export class AudioEngine {
     this.swellBus = null;
     this.voiceBus = null;
     this.musicBus = null;
+    /** Envelope under the music bus. Duck ramps land here even with no track. */
+    this.musicDuck = null;
+    this._cueBank = null;
+    this._duckKeys = new Set();
     this._swellGain = null;
     this._filter = null;
     this._noiseSource = null;
@@ -483,7 +503,11 @@ export class AudioEngine {
     this.musicBus = makeGain(ctx, 0);
     this.swellBus.connect(this.master);
     this.voiceBus.connect(this.master);
-    this.musicBus.connect(this.master);
+    // musicBus holds catalog level (0 until a track is loaded). musicDuck is
+    // the envelope that dips under each voice cue — ramps still schedule at 0.
+    this.musicDuck = makeGain(ctx, 1);
+    this.musicBus.connect(this.musicDuck);
+    this.musicDuck.connect(this.master);
     this.master.connect(ctx.destination);
 
     this._filter = ctx.createBiquadFilter();
@@ -557,6 +581,14 @@ export class AudioEngine {
   }
 
   /**
+   * Optional cue bank driven from the same lookahead tick as the swell.
+   * @param {any} bank
+   */
+  attachCueBank(bank) {
+    this._cueBank = bank || null;
+  }
+
+  /**
    * Follow the session: swell while a timeline is pacing.
    * @param {{ phase?: string, timeline?: any } | null} orch
    * @param {() => number} clockNow
@@ -574,6 +606,7 @@ export class AudioEngine {
       this._swellOn = false;
       this._quietSwell();
     }
+    this._cueBank?.followSession?.(orch, clockNow);
   }
 
   _quietSwell() {
@@ -632,6 +665,95 @@ export class AudioEngine {
       if (this._scheduledKeys.has(step.key)) continue;
       this._applyRamp(step);
       this._scheduledKeys.add(step.key);
+    }
+
+    this._cueBank?.tick?.();
+  }
+
+  /**
+   * Duck the music bus with scheduled gain ramps (not timers).
+   * Runs even when musicBus is 0 / no track is loaded, so later catalog
+   * playback inherits the envelope.
+   *
+   * @param {{
+   *   playAtMs: number,
+   *   durationMs: number,
+   *   clockNow?: () => number,
+   *   depthDb?: number,
+   * }} opts
+   */
+  scheduleMusicDuck(opts) {
+    if (!this.ctx || !this.musicDuck?.gain) return;
+    if (typeof opts?.clockNow === 'function') this._clockNow = opts.clockNow;
+    const playAtMs = opts.playAtMs;
+    const durationMs = Math.max(200, opts.durationMs || 800);
+    const depthDb = opts.depthDb ?? DUCK_DEPTH_DB;
+    const key = `${playAtMs}:${durationMs}`;
+    if (this._duckKeys.has(key)) return;
+    this._duckKeys.add(key);
+
+    const ducked = duckGainFromDb(depthDb);
+    const playAt = this.audioTimeForClockMs(playAtMs);
+    const attackStart = playAt - DUCK_ATTACK_S;
+    const holdEnd = playAt + durationMs / 1000;
+    const releaseEnd = holdEnd + DUCK_RELEASE_S;
+    const now = this.ctx.currentTime;
+    const gain = this.musicDuck.gain;
+
+    const tAttack = Math.max(now, attackStart);
+    const tDown = Math.max(tAttack + 0.001, playAt);
+    const tHold = Math.max(tDown + 0.001, holdEnd);
+    const tUp = Math.max(tHold + 0.001, releaseEnd);
+
+    try {
+      if (typeof gain.setValueAtTime === 'function') {
+        gain.setValueAtTime(1, tAttack);
+      }
+    } catch {
+      /* ignore */
+    }
+    paramRamp(gain, ducked, tDown);
+    try {
+      if (typeof gain.setValueAtTime === 'function') {
+        gain.setValueAtTime(ducked, tHold);
+      }
+    } catch {
+      /* ignore */
+    }
+    paramRamp(gain, 1, tUp);
+
+    this.scheduled.push({
+      kind: 'duck',
+      playAtMs,
+      durationMs,
+      depthDb,
+      duckedGain: ducked,
+      audioAttack: tAttack,
+      audioDown: tDown,
+      audioHold: tHold,
+      audioRelease: tUp,
+    });
+  }
+
+  /**
+   * Drop duck keys for cues that have not started; future window will reschedule.
+   * @param {number} nowMs
+   */
+  cancelFutureDucks(nowMs) {
+    const keep = new Set();
+    for (const key of this._duckKeys) {
+      const playAtMs = Number(String(key).split(':')[0]);
+      if (Number.isFinite(playAtMs) && playAtMs < nowMs) keep.add(key);
+    }
+    this._duckKeys = keep;
+    if (this.musicDuck?.gain && this.ctx) {
+      const now = this.ctx.currentTime;
+      try {
+        this.musicDuck.gain.cancelScheduledValues?.(now);
+        this.musicDuck.gain.setValueAtTime?.(this.musicDuck.gain.value ?? 1, now);
+      } catch {
+        /* ignore */
+      }
     }
   }
 
@@ -702,6 +824,8 @@ export class AudioEngine {
     this._tone = null;
     this._timeline = null;
     this._swellOn = false;
+    this._cueBank = null;
+    this._duckKeys = new Set();
     await this._safeCloseContext();
     this._mode = 'idle';
   }
