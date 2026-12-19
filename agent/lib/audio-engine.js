@@ -6,7 +6,7 @@
  * Milestone C adds ducking ramps on the music bus even when no track is loaded.
  * Milestone D plays the catalog on the music bus. Fade lives on musicBus;
  * ducking stays on musicDuck so cue dips still land while a track is loaded.
- * Eyes-closed controls are a later milestone.
+ * Milestone E adds bus volumes, a voice mute, and a confirm tick (not speech).
  * Wellness and guided breathing only. Not a medical device.
  */
 
@@ -299,6 +299,13 @@ export function formatAudioDebugLines(status) {
   return lines;
 }
 
+function clampBusVolume(value) {
+  if (!Number.isFinite(value)) return 1;
+  if (value < 0) return 0;
+  if (value > 1) return 1;
+  return value;
+}
+
 function makeGain(ctx, value) {
   const node = ctx.createGain();
   try {
@@ -429,6 +436,14 @@ export class AudioEngine {
     this._sessionPhase = '';
     this._phaseStartedAt = null;
     this._cooldownMs = null;
+    this._voiceOn = opts.voiceOn !== false;
+    this._volumes = {
+      swell: clampBusVolume(opts.volumes?.swell ?? 1),
+      voice: clampBusVolume(opts.volumes?.voice ?? 1),
+      music: clampBusVolume(opts.volumes?.music ?? 1),
+    };
+    this.voiceAnalyser = null;
+    this._tickNodes = [];
     /** Events recorded for tests / overlay. */
     this.scheduled = [];
   }
@@ -462,7 +477,118 @@ export class AudioEngine {
       musicChoice: this._musicChoice,
       musicPlaying: this._musicPlaying,
       musicWarning: this._musicWarning,
+      voiceOn: this._voiceOn,
+      volumes: { ...this._volumes },
+      analyser: Boolean(this.voiceAnalyser),
     };
+  }
+
+  /**
+   * Mute or restore the voice bus. Does not change swell or music.
+   * @param {boolean} on
+   */
+  setVoiceEnabled(on) {
+    this._voiceOn = Boolean(on);
+    this._applyVoiceGain();
+    return this._voiceOn;
+  }
+
+  getVoiceEnabled() {
+    return this._voiceOn;
+  }
+
+  /**
+   * @param {{ swell?: number, voice?: number, music?: number }} volumes
+   */
+  setBusVolumes(volumes) {
+    if (volumes && typeof volumes === 'object') {
+      if (Number.isFinite(volumes.swell)) this._volumes.swell = clampBusVolume(volumes.swell);
+      if (Number.isFinite(volumes.voice)) this._volumes.voice = clampBusVolume(volumes.voice);
+      if (Number.isFinite(volumes.music)) this._volumes.music = clampBusVolume(volumes.music);
+    }
+    this._applyBusVolumes();
+    this._musicFadeKey = '';
+    return { ...this._volumes };
+  }
+
+  getBusVolumes() {
+    return { ...this._volumes };
+  }
+
+  _applyVoiceGain() {
+    if (!this.ctx || !this.voiceBus?.gain) return;
+    const now = this.ctx.currentTime;
+    const gain = this._voiceOn ? this._volumes.voice : 0;
+    paramSet(this.voiceBus.gain, gain, now);
+  }
+
+  _applyBusVolumes() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.swellBus?.gain) paramSet(this.swellBus.gain, this._volumes.swell, now);
+    this._applyVoiceGain();
+  }
+
+  /**
+   * Soft confirm tick on the master bus. Not speech.
+   * @returns {boolean}
+   */
+  playConfirmTick() {
+    if (!this.ctx || this._closed || !this.master) return false;
+    if (this.ctx.state !== 'running') return false;
+    if (typeof this.ctx.createOscillator !== 'function') return false;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = makeGain(this.ctx, 0);
+      osc.type = 'sine';
+      try {
+        osc.frequency.value = 920;
+      } catch {
+        /* ignore */
+      }
+      osc.connect(gain);
+      gain.connect(this.master);
+      paramSet(gain.gain, 0.045, now);
+      paramRamp(gain.gain, 0.0001, now + 0.028);
+      osc.start(now);
+      if (typeof osc.stop === 'function') osc.stop(now + 0.032);
+      this._tickNodes.push({ osc, gain });
+      this.scheduled.push({ kind: 'confirm-tick', at: now });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * RMS of the voice bus, when an analyser is present.
+   * @returns {number | null}
+   */
+  readVoiceRms() {
+    const analyser = this.voiceAnalyser;
+    if (!analyser || typeof analyser.getFloatTimeDomainData !== 'function') return null;
+    const size = analyser.fftSize || 256;
+    const buf = new Float32Array(size);
+    try {
+      analyser.getFloatTimeDomainData(buf);
+    } catch {
+      return null;
+    }
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.sqrt(sum / buf.length);
+  }
+
+  /**
+   * Convert AudioContext seconds back to the session clock.
+   * @param {number} audioTime
+   */
+  clockMsForAudioTime(audioTime) {
+    const ctx = this.ctx;
+    const nowMs = this._clockNow ? this._clockNow() : 0;
+    const audioNow = ctx ? ctx.currentTime : 0;
+    return nowMs + (audioTime - audioNow) * 1000;
   }
 
   /**
@@ -564,11 +690,22 @@ export class AudioEngine {
   _buildGraph() {
     const ctx = this.ctx;
     this.master = makeGain(ctx, 0.9);
-    this.swellBus = makeGain(ctx, 1);
-    this.voiceBus = makeGain(ctx, 1);
+    this.swellBus = makeGain(ctx, this._volumes.swell);
+    this.voiceBus = makeGain(ctx, this._voiceOn ? this._volumes.voice : 0);
     this.musicBus = makeGain(ctx, 0);
     this.swellBus.connect(this.master);
     this.voiceBus.connect(this.master);
+    this.voiceAnalyser = null;
+    if (typeof ctx.createAnalyser === 'function') {
+      try {
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        this.voiceBus.connect(analyser);
+        this.voiceAnalyser = analyser;
+      } catch {
+        this.voiceAnalyser = null;
+      }
+    }
     // musicBus holds catalog level (0 until a track is loaded). musicDuck is
     // the envelope that dips under each voice cue — ramps still schedule at 0.
     this.musicDuck = makeGain(ctx, 1);
@@ -734,16 +871,17 @@ export class AudioEngine {
     const gain = this.musicBus.gain;
     const current = typeof gain.value === 'number' ? gain.value : 0;
     paramSet(gain, current, now);
+    const targetGain = plan.targetGain * this._volumes.music;
     if (plan.fade === 'hold') {
-      paramSet(gain, plan.targetGain, now);
+      paramSet(gain, targetGain, now);
     } else if (plan.fade === 'in' || plan.fade === 'out' || plan.fade === 'off') {
       const dur = Math.max(0.05, (plan.fadeMs || 400) / 1000);
-      paramRamp(gain, plan.targetGain, now + dur);
+      paramRamp(gain, targetGain, now + dur);
     }
     this.scheduled.push({
       kind: 'music-fade',
       fade: plan.fade,
-      targetGain: plan.targetGain,
+      targetGain,
       fadeMs: plan.fadeMs,
       choice: plan.choice,
     });
@@ -1091,11 +1229,20 @@ export class AudioEngine {
       /* ignore */
     }
     this._stopMusicSources();
+    for (const node of this._tickNodes) {
+      try {
+        node.osc?.stop?.();
+      } catch {
+        /* ignore */
+      }
+    }
+    this._tickNodes = [];
     this._noiseSource = null;
     this._tone = null;
     this._timeline = null;
     this._swellOn = false;
     this._cueBank = null;
+    this.voiceAnalyser = null;
     this._duckKeys = new Set();
     this._musicLoopBuffer = null;
     this._musicLoopChoice = '';

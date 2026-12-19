@@ -35,6 +35,19 @@ import {
   loadMusicChoice,
   normalizeMusicChoice
 } from '../../lib/music-catalog.js';
+import {
+  EYES_CLOSED_OPACITY,
+  ensureSessionPrefs,
+  glyphForBreathPhase,
+  loadSessionPrefs,
+  saveSessionMusicChoice,
+  saveVoiceOn,
+  saveVolumes
+} from '../../lib/session-prefs.js';
+import {
+  createSyncReadout,
+  formatSyncDebugLines
+} from '../../lib/sync-readout.js';
 import { createSpeechAdapter } from '../../adapters/speech-adapter.js';
 import { createStorageAdapter } from '../../adapters/storage-adapter.js';
 import { exitAgent } from '../../adapters/exit-agent.js';
@@ -95,7 +108,14 @@ export default {
     showDemo: false,
     showGraphs: true,
     devOverlay: false,
-    devText: ''
+    devText: '',
+    voiceOn: true,
+    voiceChip: 'VOICE ON',
+    musicChip: 'MUSIC',
+    eyesClosed: false,
+    showHud: true,
+    eyesGlyph: '\u25CB',
+    eyesOpacity: EYES_CLOSED_OPACITY
   },
 
   onLoad(query) {
@@ -106,9 +126,21 @@ export default {
     if (app?.globalData) app.globalData.bleDevice = null;
     this._mode = mode;
     this._lastError = null;
-    const storedMusic = loadMusicChoice(createStorageAdapter());
+    this._storage = createStorageAdapter();
+    const prefs = ensureSessionPrefs(this._storage);
+    const storedMusic = prefs.musicChoice || loadMusicChoice(this._storage);
     const queryMusic = query && query.music ? normalizeMusicChoice(query.music) : '';
     this._musicChoice = queryMusic || storedMusic;
+    if (queryMusic) saveSessionMusicChoice(queryMusic, this._storage);
+    this._voiceOn = prefs.voiceOn;
+    this._volumes = saveVolumes(prefs.volumes, this._storage);
+    this._lastMusicBed = prefs.lastMusicBed;
+    this._syncReadout = createSyncReadout();
+    this.setData({
+      voiceOn: this._voiceOn,
+      voiceChip: this._voiceOn ? 'VOICE ON' : 'VOICE OFF',
+      musicChip: this._musicChoice === 'none' ? 'MUSIC OFF' : 'MUSIC'
+    });
     this._bootAudio();
     this._rafId = null;
     this._graphTimer = null;
@@ -176,6 +208,7 @@ export default {
           Promise.resolve(self._audioEngine?.start?.()),
           new Promise((resolve) => setTimeout(resolve, 1500))
         ]);
+        self._applyAudioPrefs();
       } catch (e) {
         console.warn('audio engine start failed', e);
       }
@@ -204,12 +237,28 @@ export default {
   },
 
   _bootAudio() {
-    this._audioEngine = createAudioEngine({ musicChoice: this._musicChoice || 'none' });
-    this._cueBank = createCueBank({ engine: this._audioEngine });
+    this._audioEngine = createAudioEngine({
+      musicChoice: this._musicChoice || 'none',
+      voiceOn: this._voiceOn !== false,
+      volumes: this._volumes
+    });
+    this._cueBank = createCueBank({
+      engine: this._audioEngine,
+      voiceOn: this._voiceOn !== false,
+      syncReadout: this._syncReadout
+    });
     this._audioEngine.attachCueBank(this._cueBank);
+    this._applyAudioPrefs();
     this._breathClock = createBreathClock({
       getAudioContext: () => this._audioEngine?.getRunningContext?.() || null
     });
+  },
+
+  _applyAudioPrefs() {
+    this._audioEngine?.setVoiceEnabled?.(this._voiceOn !== false);
+    this._audioEngine?.setBusVolumes?.(this._volumes || {});
+    this._cueBank?.setVoiceEnabled?.(this._voiceOn !== false);
+    this._cueBank?.attachSyncReadout?.(this._syncReadout);
   },
 
   _kickAudio() {
@@ -251,6 +300,7 @@ export default {
       this._orch.pulse();
       this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
       this._cueBank?.followSession?.(this._orch, () => this._sessionNow());
+      this._cueBank?.observeStarts?.();
       this._applySnap(this._orch.snapshot());
       this._uiTimer = setTimeout(tick, 250);
     };
@@ -366,6 +416,26 @@ export default {
   },
 
   _drawBreathRing() {
+    let breathPhase = 'INHALE';
+    let progress = 0;
+    if (this._orch && !this._orch._ended && this._orch.timeline) {
+      const at = this._orch.timeline.at(this._sessionNow());
+      breathPhase = at.phase;
+      progress = at.progress;
+    }
+
+    if (this.data.eyesClosed) {
+      const glyph = glyphForBreathPhase(
+        this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN'
+          ? breathPhase
+          : ''
+      );
+      if (this.data.eyesGlyph !== glyph) {
+        this.setData({ eyesGlyph: glyph });
+      }
+      return;
+    }
+
     const ctx = wx.createCanvasContext('breathCanvas');
     if (!ctx) return;
     const w = 120;
@@ -376,14 +446,6 @@ export default {
     // At maxR=12, outer extent = 2*12 = 24px from center → 48px diameter, fits 120px canvas
     const baseR = 5;
     const maxR = 12;
-
-    let breathPhase = 'INHALE';
-    let progress = 0;
-    if (this._orch && !this._orch._ended && this._orch.timeline) {
-      const at = this._orch.timeline.at(this._sessionNow());
-      breathPhase = at.phase;
-      progress = at.progress;
-    }
 
     ctx.clearRect(0, 0, w, h);
 
@@ -432,6 +494,7 @@ export default {
         this._rafId = null;
         return;
       }
+      this._cueBank?.observeStarts?.();
       this._drawBreathRing();
       this._rafId = requestAnimationFrame(loop);
     };
@@ -573,6 +636,13 @@ export default {
     }
 
     const showCanvas = phase !== 'SUMMARY';
+    const eyesClosed = Boolean(this.data.eyesClosed);
+    let eyesGlyph = this.data.eyesGlyph || '\u25CB';
+    if (eyesClosed && this._orch && this._orch.timeline && (phase === 'PACED' || phase === 'COOLDOWN')) {
+      eyesGlyph = glyphForBreathPhase(this._orch.timeline.at(this._sessionNow()).phase);
+    } else if (eyesClosed) {
+      eyesGlyph = glyphForBreathPhase('');
+    }
 
     // HRV text (RMSSD ms under the hood)
     let hrvText;
@@ -586,9 +656,11 @@ export default {
       sessionPhase: phase,
       phaseLabel: phaseLabel,
       countdownText: countdown,
-      showSkip: phase === 'BASELINE',
+      showSkip: phase === 'BASELINE' && !eyesClosed,
       showCanvas: showCanvas,
-      showGraphs: showCanvas && !this.data.showError,
+      showGraphs: showCanvas && !this.data.showError && !eyesClosed,
+      showHud: !eyesClosed,
+      eyesGlyph: eyesGlyph,
       showError: false,
       ringLabel: ringLabel,
       hrText: snap.hrBpm != null ? String(snap.hrBpm) : '—',
@@ -623,7 +695,8 @@ export default {
       playing: musicStatus?.musicPlaying,
       warning: musicStatus?.musicWarning
     });
-    this._lastDebugText = debugLines.concat(audioLines).concat(cueLines).concat(musicLines).join('\n');
+    const syncLines = formatSyncDebugLines(this._syncReadout);
+    this._lastDebugText = debugLines.concat(audioLines).concat(cueLines).concat(musicLines).concat(syncLines).join('\n');
     if (this.data.devOverlay) {
       patch.devText = this._lastDebugText;
     }
@@ -652,7 +725,9 @@ export default {
       buttonLabel: 'RETRY',
       statusGlyph: '\u25CB',
       statusLabel: 'disconnected',
-      hrFreshness: 'stale'
+      hrFreshness: 'stale',
+      eyesClosed: false,
+      showHud: true
     });
   },
 
@@ -723,7 +798,10 @@ export default {
       stopHint: '',
       showGraphs: true,
       statusGlyph: '\u25CB',
-      statusLabel: 'connecting'
+      statusLabel: 'connecting',
+      eyesClosed: false,
+      showHud: true,
+      eyesGlyph: '\u25CB'
     });
     this._graphs?.clear();
     this._bootAudio();
@@ -759,6 +837,83 @@ export default {
       if (this.data.sessionPhase === 'ERROR') this.retry();
     } else if (cmd === 'slower') this.slower();
     else if (cmd === 'faster') this.faster();
+    else if (cmd === 'voice:off') this.setVoiceOn(false);
+    else if (cmd === 'voice:on') this.setVoiceOn(true);
+    else if (cmd === 'eyes:closed') this.setEyesClosed(true);
+    else if (cmd && cmd.indexOf('music:') === 0) {
+      this._applySessionMusic(cmd.slice('music:'.length), true);
+    }
+  },
+
+  _confirmTick() {
+    this._kickAudio();
+    this._audioEngine?.playConfirmTick?.();
+  },
+
+  setVoiceOn(on) {
+    const next = Boolean(on);
+    this._voiceOn = next;
+    saveVoiceOn(next, this._storage);
+    this._applyAudioPrefs();
+    this.setData({
+      voiceOn: next,
+      voiceChip: next ? 'VOICE ON' : 'VOICE OFF'
+    });
+    this._confirmTick();
+  },
+
+  toggleVoice() {
+    this._kickSpeech();
+    this.setVoiceOn(!this._voiceOn);
+  },
+
+  _applySessionMusic(id, confirm) {
+    const choice = saveSessionMusicChoice(id, this._storage);
+    this._musicChoice = choice;
+    if (choice !== 'none') this._lastMusicBed = choice;
+    this._audioEngine?.setMusicChoice?.(choice);
+    this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
+    this.setData({
+      musicChip: choice === 'none' ? 'MUSIC OFF' : 'MUSIC'
+    });
+    if (confirm) this._confirmTick();
+  },
+
+  toggleMusic() {
+    this._kickSpeech();
+    if (this._musicChoice && this._musicChoice !== 'none') {
+      this._applySessionMusic('none', true);
+    } else {
+      this._applySessionMusic(this._lastMusicBed || 'ocean', true);
+    }
+  },
+
+  setEyesClosed(on) {
+    const next = Boolean(on);
+    this.setData({ eyesClosed: next, showHud: !next });
+    if (next) {
+      this._stopRaf();
+      if (this._orch && (this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN')) {
+        this._startRaf();
+      } else {
+        this._drawBreathRing();
+      }
+    } else if (this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN') {
+      this._startRaf();
+    } else if (this.data.sessionPhase === 'BASELINE') {
+      this._drawStaticRing();
+    }
+    this._confirmTick();
+  },
+
+  toggleEyesClosed() {
+    this._kickSpeech();
+    this.setEyesClosed(!this.data.eyesClosed);
+  },
+
+  exitEyesClosed() {
+    this._kickSpeech();
+    if (this.data.eyesClosed) this.setEyesClosed(false);
   },
 
   skipBaseline() {
@@ -768,6 +923,7 @@ export default {
     this._audioEngine?.noteBaselineSkipped?.();
     this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
     this._cueBank?.followSession?.(this._orch, () => this._sessionNow());
+    this._cueBank?.observeStarts?.();
   },
 
   slower() {
@@ -904,9 +1060,14 @@ export default {
 };
 </script>
 
-<page class="page-root">
+<page class="page-root {{eyesClosed ? 'page-eyes-closed' : ''}}">
+  <!-- Eyes-closed HUD: one small phase glyph at ~40% opacity. Same timeline. -->
+  <view ink:if="{{eyesClosed}}" class="eyes-closed-band" bindtap="exitEyesClosed">
+    <text class="eyes-glyph">{{eyesGlyph}}</text>
+  </view>
+
   <!-- Band 1: phase + countdown (+ SKIP under timer during baseline) -->
-  <view class="phase-band">
+  <view class="phase-band" ink:if="{{showHud}}">
     <text class="phase-label">{{phaseLabel}}</text>
     <view class="countdown-col">
       <text class="countdown">{{countdownText}}</text>
@@ -919,7 +1080,7 @@ export default {
   </view>
 
   <!-- Band 2: breathing ring canvas / error — 88px -->
-  <view class="ring-band">
+  <view class="ring-band" ink:if="{{showHud}}">
     <canvas ink:if="{{showCanvas}}" id="breathCanvas" class="breath-canvas" width="120" height="120"></canvas>
     <view ink:if="{{showError}}" class="error-display">
       <text class="error-glyph">✕</text>
@@ -934,7 +1095,7 @@ export default {
   </view>
 
   <!-- Band 4: compact HR + HRV readings -->
-  <view class="hr-band">
+  <view class="hr-band" ink:if="{{showHud}}">
     <text class="hr-value">{{hrText}}</text>
     <text class="hr-unit">bpm</text>
     <text class="hrv-inline">HRV {{hrvText}} ms {{trendText}}</text>
@@ -943,21 +1104,34 @@ export default {
   </view>
 
   <!-- Band 5: rate + timing -->
-  <view class="rate-band">
+  <view class="rate-band" ink:if="{{showHud}}">
     <text class="rate">{{rateText}}</text>
     <view class="flex-spacer"></view>
     <text class="timing">{{timingText}}</text>
   </view>
 
+  <!-- Session controls: tap fallbacks for voice / music / eyes-closed -->
+  <view class="ctrl-row" ink:if="{{showHud}}">
+    <view class="ctrl-chip" bindtap="toggleVoice">
+      <text class="ctrl-chip-text">{{voiceChip}}</text>
+    </view>
+    <view class="ctrl-chip" bindtap="toggleMusic">
+      <text class="ctrl-chip-text">{{musicChip}}</text>
+    </view>
+    <view class="ctrl-chip" bindtap="toggleEyesClosed">
+      <text class="ctrl-chip-text">EYES</text>
+    </view>
+  </view>
+
   <!-- Band 6: primary button -->
-  <view class="cta-row">
+  <view class="cta-row" ink:if="{{showHud}}">
     <view class="cta" bindtap="_handleEnter">
       <text class="cta-text">{{buttonLabel}}</text>
     </view>
   </view>
 
   <!-- Band 7: status line -->
-  <view class="status-band">
+  <view class="status-band" ink:if="{{showHud}}">
     <text class="status-glyph">{{statusGlyph}}</text>
     <text class="status-label">{{statusLabel}}</text>
     <text ink:if="{{showDemo}}" class="demo-tag">DEMO</text>
@@ -976,13 +1150,28 @@ export default {
 .page-root {
   width: 480px;
   height: 352px;
-  padding: 12px 16px;
+  padding: 8px 16px;
   box-sizing: border-box;
   background-color: #000000;
   color: #40ff5e;
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+.page-eyes-closed {
+  justify-content: center;
+}
+.eyes-closed-band {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.eyes-glyph {
+  font-size: 22px;
+  font-weight: 400;
+  color: rgba(64,255,94,0.40);
 }
 
 /* Band 1: phase + countdown (+ SKIP under timer in baseline) */
@@ -1034,7 +1223,7 @@ export default {
 
 /* Band 2: breathing ring / error — compressed to fit graphs */
 .ring-band {
-  height: 88px;
+  height: 76px;
   width: 100%;
   display: flex;
   align-items: center;
@@ -1043,8 +1232,8 @@ export default {
   overflow: hidden;
 }
 .breath-canvas {
-  width: 88px;
-  height: 88px;
+  width: 76px;
+  height: 76px;
 }
 .error-display {
   display: flex;
@@ -1150,6 +1339,31 @@ export default {
 /* Shared flex spacer for split rows */
 .flex-spacer {
   flex: 1 1 auto;
+}
+
+.ctrl-row {
+  height: 22px;
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.ctrl-chip {
+  margin: 0 4px;
+  padding: 0 8px;
+  height: 18px;
+  border: 1px solid rgba(64,255,94,0.48);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+.ctrl-chip-text {
+  font-size: 9px;
+  font-weight: 500;
+  color: rgba(64,255,94,0.72);
 }
 
 /* Band 6: primary button */

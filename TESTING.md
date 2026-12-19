@@ -26,6 +26,7 @@ Studio import root: **`agent/`** (directory that contains `app.json`).
 | Agent wake name “Breath Coach” free? | **UNVERIFIED** |
 | Web Audio `AudioContext`, `decodeAudioData`, `start(when)` accuracy | **UNVERIFIED** on glasses — see [docs/audio-engine-unverified.md](docs/audio-engine-unverified.md). Simulator is not proof of sync. |
 | Cue `synthesize`, cache, measured lead time, `SpeechAudioPlayer` start latency | **UNVERIFIED** on glasses — same note. Lead 200 ms and player latency 80 ms are **PLACEHOLDERS**, not measurements. |
+| Eyes-closed HUD, session voice toggles, confirm tick, preference persistence, sync overlay skew | **UNVERIFIED** on glasses — see [docs/audio-engine-unverified.md](docs/audio-engine-unverified.md). Under 50 ms is a device goal, not a measured result. |
 | Cursor dashboard env link | **Nate** if Project still unbound — see §7 |
 
 ---
