@@ -17,7 +17,7 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - Cue lead time is a **PLACEHOLDER** (`PLACEHOLDER_CUE_LEAD_MS` = 200), not a glasses measurement. Call `setMeasuredCueLeadMs()` after a device reading.
 - Music-bus duck ramps (~10.5 dB) are scheduled even when no music track is loaded.
 - Catalog choice is stored locally and selected on the connect / protocol screen, or by voice (`music ocean`, `music rain`, `music piano`, `music off`).
-- Ocean Drift is generated. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
+- Ocean Drift is generated from detuned sine partials, a high-pass, and a low-pass whose sweep continues from the live cutoff. Rain Canopy and Night Piano decode packaged loops onto the music bus. Fade-in runs during baseline; fade-out runs over cooldown. Ducking still lands on `musicDuck`.
 
 ## UNVERIFIED on device
 
@@ -40,6 +40,7 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 | Cue vs swell vs visual skew | Not measured on glasses |
 | Duck depth / timing on glasses speakers | Gain ramps exist in software. Perceived dip is unmeasured |
 | Music playback on glasses | Ocean oscillators and rain/piano `decodeAudioData` + looping `start(when)` are implemented. Not heard on hardware |
+| Ocean Drift crackle | Software now uses sine partials, a 90 Hz high-pass, lower summed gain, a short fade-in, and a filter sweep that does not cancel-and-jump. Glasses speakers still have to confirm the crackle is gone |
 | Music fade in / fade out | Baseline fade-in and cooldown fade-out are scheduled gain ramps. Timing and level on glasses speakers are unmeasured |
 | Music voice selection | Phrases are matched in software. Glasses ASR for `music ocean` / `rain` / `piano` / `off` is unmeasured |
 | Rain / piano loop seam | Offline crossfade only. Loop click on glasses speakers is unmeasured |
@@ -56,4 +57,4 @@ These must be checked on the glasses. Do not treat Simulator playback, Node fake
 8. Measure cue lead (play start vs boundary) and `SpeechAudioPlayer` start latency; record the numbers. Do not treat 200 ms / 80 ms as those measurements.
 9. Confirm summary speech still plays after the session (`speak()` path).
 10. On Connect, pick each music chip and confirm the last choice is remembered. Say `music ocean`, `music rain`, `music piano`, and `music off`.
-11. Start a session. Confirm the bed fades in during baseline, sits under the swell, dips under each cue, and fades out over cooldown. Mark any miss. Playback, fades, and voice selection stay **UNVERIFIED** until this glasses pass.
+11. Start a session. Confirm the bed fades in during baseline, sits under the swell, dips under each cue, and fades out over cooldown. With Ocean Drift selected, confirm the bed does not crackle and does not mask the breath swell. Mark any miss. Playback, fades, and voice selection stay **UNVERIFIED** until this glasses pass.

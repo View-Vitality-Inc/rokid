@@ -36,13 +36,23 @@ const TONE_HZ = 174;
 const TONE_GAIN = 0.012;
 const TIME_EPS_MS = 1e-3;
 
-/** Ocean Drift pad partials — detuned, no pulse. */
-const OCEAN_DRONE_HZ = 55;
-const OCEAN_PAD_HZ = [110, 164.8, 220];
+/**
+ * Ocean Drift pad partials — detuned sines, no pulse.
+ * The old 55 Hz triangle bed crackled on the glasses path: sub-bass rattled
+ * small speakers, triangle partials aliased, summed voices ran hot into the
+ * swell, and the 18 s filter reset cancelled automation and jumped.
+ */
+export const OCEAN_DRONE_HZ = 98;
+const OCEAN_PAD_HZ = [147, 196, 247];
 const OCEAN_DETUNE_CENTS = [-7, 5, -4, 8];
+const OCEAN_DRONE_GAIN = 0.22;
+const OCEAN_PAD_GAIN = 0.09;
+export const OCEAN_HIGHPASS_HZ = 90;
 const OCEAN_FILTER_HZ = 520;
 const OCEAN_FILTER_SWEEP_HZ = 180;
 const OCEAN_FILTER_SWEEP_S = 18;
+export const OCEAN_GAIN = 0.38;
+const OCEAN_FADE_IN_S = 0.12;
 
 /** Mid of the brief's 9–12 dB duck. Linear gain = 10^(-dB/20). */
 export const DUCK_DEPTH_DB = 10.5;
@@ -423,6 +433,7 @@ export class AudioEngine {
     this._musicLoading = false;
     this._oceanNodes = [];
     this._oceanFilter = null;
+    this._oceanHighpass = null;
     this._oceanGain = null;
     this._oceanSweepTimer = null;
     this._skippedBaseline = false;
@@ -803,6 +814,14 @@ export class AudioEngine {
     }
     const ctx = this.ctx;
     const now = ctx.currentTime;
+    this._oceanHighpass = ctx.createBiquadFilter();
+    this._oceanHighpass.type = 'highpass';
+    try {
+      this._oceanHighpass.frequency.value = OCEAN_HIGHPASS_HZ;
+      if (this._oceanHighpass.Q) this._oceanHighpass.Q.value = 0.7;
+    } catch {
+      /* ignore */
+    }
     this._oceanFilter = ctx.createBiquadFilter();
     this._oceanFilter.type = 'lowpass';
     try {
@@ -811,14 +830,17 @@ export class AudioEngine {
     } catch {
       /* ignore */
     }
-    this._oceanGain = makeGain(ctx, 0.55);
+    this._oceanGain = makeGain(ctx, 0);
+    this._oceanHighpass.connect(this._oceanFilter);
     this._oceanFilter.connect(this._oceanGain);
     this._oceanGain.connect(this.musicBus);
+    paramSet(this._oceanGain.gain, 0, now);
+    paramRamp(this._oceanGain.gain, OCEAN_GAIN, now + OCEAN_FADE_IN_S);
 
     const freqs = [OCEAN_DRONE_HZ, ...OCEAN_PAD_HZ];
     freqs.forEach((hz, i) => {
       const osc = ctx.createOscillator();
-      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.type = 'sine';
       try {
         osc.frequency.value = hz;
       } catch {
@@ -829,9 +851,9 @@ export class AudioEngine {
       } catch {
         /* ignore */
       }
-      const g = makeGain(ctx, i === 0 ? 0.35 : 0.12);
+      const g = makeGain(ctx, i === 0 ? OCEAN_DRONE_GAIN : OCEAN_PAD_GAIN);
       osc.connect(g);
-      g.connect(this._oceanFilter);
+      g.connect(this._oceanHighpass);
       osc.start(now);
       this._oceanNodes.push(osc, g);
     });
@@ -845,10 +867,22 @@ export class AudioEngine {
       this._oceanSweepTimer = null;
       if (this._closed || !this._oceanFilter?.frequency || !this.ctx) return;
       const now = this.ctx.currentTime;
+      const freq = this._oceanFilter.frequency;
+      const current = typeof freq.value === 'number' ? freq.value : OCEAN_FILTER_HZ;
       const up = OCEAN_FILTER_HZ + OCEAN_FILTER_SWEEP_HZ;
-      paramSet(this._oceanFilter.frequency, OCEAN_FILTER_HZ, now);
-      paramRamp(this._oceanFilter.frequency, up, now + OCEAN_FILTER_SWEEP_S / 2);
-      paramRamp(this._oceanFilter.frequency, OCEAN_FILTER_HZ, now + OCEAN_FILTER_SWEEP_S);
+      // Anchor at the live cutoff. cancelScheduledValues + a jump back to
+      // 520 Hz clicked whenever the 18 s timer fired early or late.
+      try {
+        if (typeof freq.setValueAtTime === 'function') {
+          freq.setValueAtTime(current, now);
+        } else {
+          freq.value = current;
+        }
+      } catch {
+        /* ignore */
+      }
+      paramRamp(freq, up, now + OCEAN_FILTER_SWEEP_S / 2);
+      paramRamp(freq, OCEAN_FILTER_HZ, now + OCEAN_FILTER_SWEEP_S);
       this._oceanSweepTimer = this._schedule(sweep, OCEAN_FILTER_SWEEP_S * 1000);
     };
     sweep();
@@ -877,6 +911,7 @@ export class AudioEngine {
     }
     this._oceanNodes = [];
     this._oceanFilter = null;
+    this._oceanHighpass = null;
     this._oceanGain = null;
   }
 
