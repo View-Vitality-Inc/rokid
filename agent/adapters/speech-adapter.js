@@ -16,7 +16,7 @@
  *   retry → retry
  *   breathe again → again
  *   home → home
- *   demo signal | demo → demo
+ *   use demo signal | demo signal | demo → demo
  *   cycle → cycle
  *   3-3-3-3 | 4-4-4-4 | 5-5-5-5 → protocol:<id>
  *   <number> rounds → rounds:<n>  (number then “rounds” only; 1–9 / one–nine)
