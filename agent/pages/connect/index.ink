@@ -904,14 +904,6 @@ export default {
     if (app && app.globalData) app.globalData.musicChoice = choice;
   },
 
-  _selectMusicChip(e) {
-    if (this.data.selectPhase !== 'protocol' && this.data.selectPhase !== 'rounds') return;
-    var id = e && e.currentTarget && e.currentTarget.dataset
-      ? e.currentTarget.dataset.id
-      : e;
-    this._applyMusicChoice(id, true);
-  },
-
   _selectMusicScreenChip(e) {
     if (this.data.selectPhase !== 'music') return;
     var id = e && e.currentTarget && e.currentTarget.dataset
@@ -1413,12 +1405,6 @@ export default {
         <text class="proto-cycle">{{item.cycleS}}s / round</text>
       </view>
     </view>
-    <view class="music-row">
-      <text class="music-kicker">MUSIC</text>
-      <view ink:for="{{musicChoices}}" ink:key="id" class="music-chip {{musicChoice === item.id ? 'music-chip-active' : ''}}" bindtap="_selectMusicChip" data-id="{{item.id}}">
-        <text class="music-chip-text {{musicChoice === item.id ? 'music-chip-text-active' : ''}}">{{item.shortLabel}}</text>
-      </view>
-    </view>
   </view>
 
   <!-- ===== Rounds adjustment phase ===== -->
@@ -1430,18 +1416,12 @@ export default {
     </view>
     <text class="rounds-estimate">{{roundsEstimate}}</text>
     <text ink:if="{{roundsBoundary}}" class="rounds-boundary">{{roundsBoundary}}</text>
-    <view class="music-row">
-      <text class="music-kicker">MUSIC</text>
-      <view ink:for="{{musicChoices}}" ink:key="id" class="music-chip {{musicChoice === item.id ? 'music-chip-active' : ''}}" bindtap="_selectMusicChip" data-id="{{item.id}}">
-        <text class="music-chip-text {{musicChoice === item.id ? 'music-chip-text-active' : ''}}">{{item.shortLabel}}</text>
-      </view>
-    </view>
   </view>
 
   <!-- ===== Music selection phase (after rounds) ===== -->
   <view class="music-band" ink:if="{{selectPhase === 'music'}}">
     <view class="music-list">
-      <view ink:for="{{musicChoices}}" ink:key="id" class="music-option {{musicFocusIdx === index ? 'music-option-focus' : ''}} {{musicChoice === item.id ? 'music-option-active' : ''}}" bindtap="_selectMusicScreenChip" data-id="{{item.id}}">
+      <view ink:for="{{musicChoices}}" ink:key="id" class="music-option {{musicFocusIdx === index ? 'music-option-focus' : ''}}" bindtap="_selectMusicScreenChip" data-id="{{item.id}}">
         <view class="proto-marker">
           <view ink:if="{{musicFocusIdx === index}}" class="proto-marker-active"></view>
         </view>
@@ -1726,37 +1706,6 @@ export default {
   color: rgba(64,255,94,0.48);
 }
 
-.music-row {
-  width: 100%;
-  margin-top: 8px;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.music-kicker {
-  font-size: 9px;
-  color: rgba(64,255,94,0.48);
-  margin-right: 4px;
-}
-.music-chip {
-  padding: 3px 7px;
-  border: 1px solid rgba(64,255,94,0.24);
-  border-radius: 4px;
-}
-.music-chip-active {
-  border-color: #40ff5e;
-}
-.music-chip-text {
-  font-size: 10px;
-  font-family: monospace;
-  color: rgba(64,255,94,0.48);
-}
-.music-chip-text-active {
-  color: #40ff5e;
-}
-
 /* ===== Music selection (after rounds) ===== */
 .music-band {
   width: 100%;
@@ -1782,9 +1731,6 @@ export default {
 }
 .music-option-focus {
   border-color: rgba(64,255,94,0.72);
-}
-.music-option-active {
-  border-color: #40ff5e;
 }
 .music-option-text {
   margin-left: 12px;

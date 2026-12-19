@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { matchVoiceCommand } from '../../agent/adapters/speech-adapter.js';
 import {
@@ -10,6 +11,19 @@ import {
   musicChoiceIndex,
 } from '../../agent/lib/music-catalog.js';
 
+const connectInk = readFileSync(
+  new URL('../../agent/pages/connect/index.ink', import.meta.url),
+  'utf8',
+);
+
+function inkSection(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  const end = source.indexOf(endMarker, start + startMarker.length);
+  assert.ok(start >= 0, `missing ${startMarker}`);
+  assert.ok(end > start, `missing ${endMarker} after ${startMarker}`);
+  return source.slice(start, end);
+}
+
 describe('music selection focus', () => {
   it('starts on the stored choice index', () => {
     assert.equal(musicChoiceIndex('ocean'), 0);
@@ -19,13 +33,49 @@ describe('music selection focus', () => {
     assert.equal(MUSIC_CHOICES.length, 4);
   });
 
-  it('moves temple swipe focus among the four options and clamps', () => {
+  it('moves temple swipe focus among the four options and wraps', () => {
     assert.equal(moveMusicFocus(0, 1), 1);
     assert.equal(moveMusicFocus(1, 1), 2);
     assert.equal(moveMusicFocus(2, 1), 3);
-    assert.equal(moveMusicFocus(3, 1), 3);
+    assert.equal(moveMusicFocus(3, 1), 0);
     assert.equal(moveMusicFocus(3, -1), 2);
-    assert.equal(moveMusicFocus(0, -1), 0);
+    assert.equal(moveMusicFocus(0, -1), 3);
+    assert.equal(moveMusicFocus(3, 0), 3);
+  });
+});
+
+describe('music selection markup', () => {
+  it('keeps music buttons on the music screen only', () => {
+    const protocol = inkSection(
+      connectInk,
+      'class="protocol-band"',
+      'class="rounds-band"',
+    );
+    const rounds = inkSection(
+      connectInk,
+      'class="rounds-band"',
+      'class="music-band"',
+    );
+    const music = inkSection(
+      connectInk,
+      'class="music-band"',
+      'class="flex-gap"',
+    );
+    assert.doesNotMatch(protocol, /music-chip|_selectMusicChip|music-row/);
+    assert.doesNotMatch(rounds, /music-chip|_selectMusicChip|music-row/);
+    assert.match(music, /music-option/);
+    assert.match(music, /_selectMusicScreenChip/);
+    assert.doesNotMatch(connectInk, /music-chip/);
+    assert.doesNotMatch(connectInk, /_selectMusicChip/);
+  });
+
+  it('highlights only the focused music option', () => {
+    assert.match(connectInk, /musicFocusIdx === index \? 'music-option-focus'/);
+    assert.doesNotMatch(connectInk, /music-option-active/);
+    assert.doesNotMatch(
+      connectInk,
+      /musicChoice === item\.id \? 'music-option/,
+    );
   });
 });
 

@@ -98,19 +98,21 @@ export function musicChoiceIndex(id) {
 }
 
 /**
- * Move temple-swipe focus among the four catalog buttons. Clamps at the ends.
+ * Move temple-swipe focus among the four catalog buttons. Wraps at both ends.
  * @param {number} idx
  * @param {number} delta
  * @returns {number}
  */
 export function moveMusicFocus(idx, delta) {
-  const last = MUSIC_CHOICES.length - 1;
-  var next = Number(idx);
-  if (!Number.isFinite(next)) next = 0;
-  next = Math.round(next) + (Number(delta) || 0);
-  if (next < 0) return 0;
-  if (next > last) return last;
-  return next;
+  const n = MUSIC_CHOICES.length;
+  var cur = Number(idx);
+  if (!Number.isFinite(cur)) cur = 0;
+  cur = Math.round(cur);
+  cur = ((cur % n) + n) % n;
+  var step = Number(delta);
+  if (!Number.isFinite(step) || step === 0) return cur;
+  var next = cur + Math.round(step);
+  return ((next % n) + n) % n;
 }
 
 /**
