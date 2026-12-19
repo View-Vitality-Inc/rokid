@@ -371,6 +371,24 @@ function paramSet(param, value, time) {
   }
 }
 
+/** Set a value without cancelling automation that is already running. */
+function paramAnchor(param, value, time) {
+  if (!param) return;
+  try {
+    if (typeof param.setValueAtTime === 'function') {
+      param.setValueAtTime(value, time);
+    } else {
+      param.value = value;
+    }
+  } catch {
+    try {
+      param.value = value;
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function paramRamp(param, value, time) {
   if (!param) return;
   try {
@@ -700,16 +718,31 @@ export class AudioEngine {
     const segments = this._timeline.segments || [];
     const plan = planSwellRamps(segments, nowMs, nowMs + this.lookaheadMs);
     const windowKey = plan.map((p) => p.key).join('|');
+    const planKeys = new Set(plan.map((p) => p.key));
 
-    if (windowKey !== this._windowKey) {
+    // A lookahead window change is normal as the next phase comes into view.
+    // Cancelling the running gain/filter ramp on every such change clicks.
+    // Only rewrite automation when a still-live scheduled step disappeared,
+    // which is what a rate change does to future segments.
+    let rewritten = false;
+    for (const key of this._scheduledKeys) {
+      if (planKeys.has(key)) continue;
+      const prev = this.scheduled.find((s) => s.key === key);
+      if (prev && Number.isFinite(prev.endMs) && prev.endMs > nowMs + TIME_EPS_MS) {
+        rewritten = true;
+        break;
+      }
+    }
+
+    if (rewritten) {
       const audioNow = this.ctx.currentTime;
       const gainNow = this._valueAtPlan(plan, nowMs, 'gain');
       const cutoffNow = this._valueAtPlan(plan, nowMs, 'cutoff');
       paramSet(this._swellGain.gain, gainNow, audioNow);
       if (this._filter?.frequency) paramSet(this._filter.frequency, cutoffNow, audioNow);
       this._scheduledKeys = new Set();
-      this._windowKey = windowKey;
     }
+    this._windowKey = windowKey;
 
     for (const step of plan) {
       if (this._scheduledKeys.has(step.key)) continue;
@@ -733,10 +766,12 @@ export class AudioEngine {
   _applyRamp(step) {
     const t0 = Math.max(this.ctx.currentTime, this.audioTimeForClockMs(step.rampFromMs));
     const t1 = Math.max(t0 + 0.001, this.audioTimeForClockMs(step.endMs));
-    paramSet(this._swellGain.gain, step.gainFrom, t0);
+    // Anchor the step without cancelScheduledValues. Cancelling at the phase
+    // boundary cuts the ramp that is still arriving there and clicks.
+    paramAnchor(this._swellGain.gain, step.gainFrom, t0);
     paramRamp(this._swellGain.gain, step.gainTo, t1);
     if (this._filter?.frequency) {
-      paramSet(this._filter.frequency, step.cutoffFrom, t0);
+      paramAnchor(this._filter.frequency, step.cutoffFrom, t0);
       paramRamp(this._filter.frequency, step.cutoffTo, t1);
     }
     this.scheduled.push({

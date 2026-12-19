@@ -14,6 +14,7 @@ The Studio Simulator is **not** proof of audio sync. [AIUI issue #156](https://g
 - Swell gain and low-pass cutoff ramps are planned from `BreathTimeline` segment start/end times and placed on the audio clock about 1.5 s ahead.
 - Inhale rises to the peak. The post-inhale hold drops to a lower level and stays there. Exhale falls. The post-exhale hold keeps a low whoosh, slightly quieter than the inhale hold.
 - The generated swell noise loop is crossfaded at the seam so the 2 s buffer does not click when it repeats.
+- The noise buffer is filled once and looped. Swell ramps stay on the audio clock. The scheduler no longer cancels the running gain ramp just because the next phase entered the lookahead window.
 
 ## UNVERIFIED on device
 
