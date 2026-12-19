@@ -230,19 +230,28 @@ export function musicAssetCandidates(src) {
 }
 
 /**
- * Load loop bytes. Tries fetch, then leaves a miss for the engine to degrade.
+ * Load packaged loop bytes. Prefers a local file read, then fetch of a
+ * package-relative URL. Does not use XMLHttpRequest, so AIX does not treat
+ * the loops as an undeclared network call. A miss leaves rain/piano silent.
  *
  * @param {string} src
- * @param {{ fetch?: typeof fetch, readFile?: (path: string) => Promise<ArrayBuffer> }} [opts]
+ * @param {{
+ *   fetch?: typeof fetch,
+ *   readFile?: (path: string) => Promise<ArrayBuffer>,
+ *   global?: any,
+ * }} [opts]
  * @returns {Promise<ArrayBuffer | null>}
  */
 export async function loadMusicBytes(src, opts = {}) {
-  if (typeof opts.readFile === 'function') {
-    try {
-      const buf = await opts.readFile(src);
-      if (buf && buf.byteLength) return buf;
-    } catch {
-      /* fall through */
+  const readFile = opts.readFile || defaultReadFile(opts.global);
+  if (typeof readFile === 'function') {
+    for (const url of musicAssetCandidates(src)) {
+      try {
+        const buf = await readFile(url);
+        if (buf && buf.byteLength) return asArrayBuffer(buf);
+      } catch {
+        /* try next candidate */
+      }
     }
   }
   const fetchFn = opts.fetch || (typeof fetch === 'function' ? fetch : null);
@@ -258,38 +267,43 @@ export async function loadMusicBytes(src, opts = {}) {
       }
     }
   }
-  if (typeof XMLHttpRequest === 'function') {
-    for (const url of musicAssetCandidates(src)) {
-      try {
-        const buf = await readBytesXhr(url);
-        if (buf && buf.byteLength) return buf;
-      } catch {
-        /* try next candidate */
-      }
-    }
-  }
   return null;
 }
 
-function readBytesXhr(url) {
-  return new Promise((resolve, reject) => {
-    try {
-      const xhr = new XMLHttpRequest();
-      xhr.open('GET', url, true);
-      xhr.responseType = 'arraybuffer';
-      xhr.onload = () => {
-        if (xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) {
-          resolve(xhr.response);
-        } else {
-          reject(new Error('xhr ' + xhr.status));
+function defaultReadFile(globalObj) {
+  const g = globalObj || (typeof globalThis !== 'undefined' ? globalThis : null);
+  const wxApi = g && g.wx;
+  if (!wxApi || typeof wxApi.getFileSystemManager !== 'function') return null;
+  return (path) =>
+    new Promise((resolve, reject) => {
+      try {
+        const fs = wxApi.getFileSystemManager();
+        if (!fs || typeof fs.readFile !== 'function') {
+          reject(new Error('readFile missing'));
+          return;
         }
-      };
-      xhr.onerror = () => reject(new Error('xhr failed'));
-      xhr.send();
-    } catch (err) {
-      reject(err);
-    }
-  });
+        fs.readFile({
+          filePath: path,
+          success(res) {
+            resolve(res && (res.data || res));
+          },
+          fail(err) {
+            reject(err || new Error('readFile failed'));
+          },
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
+}
+
+function asArrayBuffer(buf) {
+  if (!buf) return null;
+  if (buf instanceof ArrayBuffer) return buf;
+  if (ArrayBuffer.isView(buf)) {
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  }
+  return buf;
 }
 
 /**

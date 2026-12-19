@@ -376,7 +376,9 @@ export class AudioEngine {
     this._clearSchedule = opts.clearSchedule || ((id) => clearTimeout(id));
     this.lookaheadMs = opts.lookaheadMs ?? LOOKAHEAD_MS;
     this.tickMs = opts.tickMs ?? SCHEDULER_TICK_MS;
-    this._loadMusicBytes = opts.loadMusicBytes || ((src) => loadMusicBytes(src, { fetch: this._global?.fetch }));
+    this._loadMusicBytes =
+      opts.loadMusicBytes ||
+      ((src) => loadMusicBytes(src, { fetch: this._global?.fetch, global: this._global }));
 
     this.features = detectWebAudioFeatures(
       this._CtorOverride
