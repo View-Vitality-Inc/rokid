@@ -1,7 +1,7 @@
 <script def>
 {
   "navigationBarTitleText": "Connect Sensor",
-  "description": "Prepare and pair Polar H10 chest strap. Enter pairs / begins. Dev mode: ArrowDown x3."
+  "description": "Prepare and pair Polar H10 chest strap. If no H10 is listed, use demo signal. Enter pairs / begins. Dev mode: ArrowDown x3."
 }
 </script>
 
@@ -36,6 +36,13 @@ import {
   upsertH10ScanHit,
   POLAR_H10_DISPLAY_NAME
 } from '../../lib/polar-h10-pairing.js';
+import {
+  canActivateDemoSignal,
+  connectTempleEnterAction,
+  DEMO_FALLBACK_WAIT_MS,
+  nextConnectCtaFocus,
+  shouldShowDemoFallback
+} from '../../lib/connect-demo-fallback.js';
 
 const STATUS_MAP = {
   idle:      { glyph: '\u25CB', label: 'Awaiting connection',         luminance: '48' },
@@ -115,6 +122,9 @@ export default {
     scanNote: 'Looking for Polar H10\u2026',
     scanActive: false,
     simulatedScan: false,
+    // Empty-scan fallback: shown only after a few seconds with no H10 listed.
+    showDemoFallback: false,
+    ctaFocus: 'pair',
     // Connected identity / optional RSSI (protocol screen status band)
     connectedIdentity: '',
     showRssi: false,
@@ -130,6 +140,7 @@ export default {
       app.globalData.sourceMode = 'mock';
     }
     this._selectArmedAt = Date.now();
+    this._scanStartedAt = Date.now();
     this._deviceMap = new Map();
     this._scanSession = null;
     const self = this;
@@ -199,6 +210,7 @@ export default {
       clearTimeout(this._emptyScanTimer);
       this._emptyScanTimer = null;
     }
+    this._clearDemoFallbackWait();
     if (!scan) return;
     try {
       await scan.stop?.();
@@ -233,7 +245,14 @@ export default {
       if (extra.simulatedScan != null) patch.simulatedScan = extra.simulatedScan;
       if (extra.scanActive != null) patch.scanActive = extra.scanActive;
     }
+    // Real H10 listed: hide demo fallback and keep the existing pair path.
+    if (list.length > 0) {
+      this._clearDemoFallbackWait();
+      patch.showDemoFallback = false;
+      patch.ctaFocus = 'pair';
+    }
     this.setData(patch);
+    if (list.length === 0) this._armDemoFallbackWait();
   },
 
   _ingestScanHit(rawEvent, bleAdapter) {
@@ -287,6 +306,7 @@ export default {
     if (this.data.connState === 'connected') return;
     if (this.data.selectPhase !== 'none') return;
     this._scanStarting = true;
+    this._scanStartedAt = Date.now();
     await this._stopH10Scan();
     if (!this._deviceMap) this._deviceMap = new Map();
 
@@ -347,7 +367,8 @@ export default {
           scanNote:
             'No H10 yet \u2014 wear moist strap, quit Polar app, click PAIR to rescan'
         });
-      }, 4000);
+        self._revealDemoFallbackIfEmpty();
+      }, DEMO_FALLBACK_WAIT_MS);
     } catch (err) {
       // Keep any remembered devices; only simulate when the list is still empty.
       if ((this.data.h10Devices || []).length === 0) {
@@ -374,6 +395,64 @@ export default {
       }
     }
     this._scanStarting = false;
+  },
+
+  _clearDemoFallbackWait() {
+    if (this._demoFallbackTimer) {
+      clearTimeout(this._demoFallbackTimer);
+      this._demoFallbackTimer = null;
+    }
+  },
+
+  _demoFallbackState() {
+    return {
+      selectPhase: this.data.selectPhase,
+      connState: this.data.connState,
+      h10Count: (this.data.h10Devices || []).length,
+      elapsedMs: Date.now() - (this._scanStartedAt || Date.now()),
+      waitMs: DEMO_FALLBACK_WAIT_MS,
+      showDemoFallback: this.data.showDemoFallback,
+      ctaFocus: this.data.ctaFocus,
+      devOverlay: this.data.devOverlay
+    };
+  },
+
+  _armDemoFallbackWait() {
+    this._clearDemoFallbackWait();
+    if ((this.data.h10Devices || []).length > 0) {
+      if (this.data.showDemoFallback || this.data.ctaFocus !== 'pair') {
+        this.setData({ showDemoFallback: false, ctaFocus: 'pair' });
+      }
+      return;
+    }
+    if (this.data.selectPhase !== 'none') return;
+    if (this.data.connState === 'connected' || this.data.connState === 'searching') {
+      return;
+    }
+    const elapsed = Date.now() - (this._scanStartedAt || Date.now());
+    if (elapsed >= DEMO_FALLBACK_WAIT_MS) {
+      this._revealDemoFallbackIfEmpty();
+      return;
+    }
+    const self = this;
+    this._demoFallbackTimer = setTimeout(function () {
+      self._demoFallbackTimer = null;
+      self._revealDemoFallbackIfEmpty();
+    }, DEMO_FALLBACK_WAIT_MS - elapsed);
+  },
+
+  _revealDemoFallbackIfEmpty() {
+    if (!shouldShowDemoFallback(this._demoFallbackState())) return;
+    this.setData({
+      showDemoFallback: true,
+      ctaFocus: 'demo'
+    });
+  },
+
+  _hideDemoFallback() {
+    this._clearDemoFallbackWait();
+    if (!this.data.showDemoFallback && this.data.ctaFocus === 'pair') return;
+    this.setData({ showDemoFallback: false, ctaFocus: 'pair' });
   },
 
   _moveH10Focus(delta) {
@@ -466,8 +545,12 @@ export default {
       return;
     }
     if (cmd === 'demo') {
-      if (!this.data.devOverlay) return;
-      this.useDemo();
+      if (!canActivateDemoSignal(this._demoFallbackState())) return;
+      if (this.data.devOverlay) {
+        this.useDemo();
+        return;
+      }
+      this.activateDemoFallback();
       return;
     }
     if (cmd === 'cycle') {
@@ -564,24 +647,36 @@ export default {
     };
     // On connected → enter protocol selection phase
     if (state === 'connected') {
+      this._clearDemoFallbackWait();
       this._initProtocolPhase();
       patch.selectPhase = 'protocol';
       patch.selectHint = 'Swipe to choose \u00B7 Click to select \u00B7 Double-click to exit';
-      patch.statusLabel = 'Connected';
+      patch.statusLabel = this._usingDemoSignal ? 'Demo signal' : 'Connected';
       patch.showH10List = false;
       patch.scanActive = false;
       patch.h10Empty = true;
+      patch.showDemoFallback = false;
+      patch.ctaFocus = 'pair';
     } else {
+      this._usingDemoSignal = false;
       patch.selectPhase = 'none';
       // Restore list band whenever we leave connected (idle/searching/error).
       patch.showH10List = true;
       patch.showCanvas = false;
+      if (state === 'searching') {
+        patch.showDemoFallback = false;
+        patch.ctaFocus = 'pair';
+        this._clearDemoFallbackWait();
+      }
       if (state !== 'searching') {
         patch.connectedIdentity = '';
         this._clearRssi();
       }
     }
     this.setData(patch);
+    if (state !== 'connected' && state !== 'searching') {
+      this._armDemoFallbackWait();
+    }
   },
 
   // --- Protocol / rounds selection ---
@@ -754,6 +849,7 @@ export default {
 
   async pairSensor() {
     if (this.data.connState === 'searching') return;
+    this._usingDemoSignal = false;
     const platform = createPlatform();
     const app = getApp();
     const ble = platform.bluetooth;
@@ -930,6 +1026,37 @@ export default {
     wx.navigateTo({ url: '/pages/session/index?mode=mock' });
   },
 
+  /**
+   * Empty-scan fallback: treat demo signal as the source and continue the
+   * same protocol / rounds path used after a real Polar H10 connect.
+   * Hidden developer overlay still uses useDemo() to jump straight to session.
+   */
+  activateDemoFallback() {
+    if (this.data.selectPhase !== 'none') return;
+    if ((this.data.h10Devices || []).length > 0) return;
+    if (this.data.connState === 'searching' || this.data.connState === 'connected') {
+      return;
+    }
+    this._kickSpeech();
+    this._hideDemoFallback();
+    this._stopH10Scan();
+    this._usingDemoSignal = true;
+    const app = getApp();
+    if (app && app.globalData) {
+      app.globalData.sourceMode = 'mock';
+      app.globalData.bleDevice = null;
+      app.globalData.mockScenario = this.data.scenario || 'responder';
+      app.globalData.pairedH10Meta = {
+        simulated: true,
+        demo: true,
+        name: 'Demo signal'
+      };
+    }
+    this.setData({ connectedIdentity: 'Demo signal' });
+    this._clearRssi();
+    this._setConnState('connected');
+  },
+
   cycleScenario() {
     const scenarios = ['responder', 'non-responder', 'noisy', 'disconnect'];
     const i = scenarios.indexOf(this.data.scenario);
@@ -1037,6 +1164,26 @@ export default {
     // --- Pair / idle / error phases ---
     if (code === 'Backspace') return;
 
+    // Empty-scan fallback: swipe moves focus between demo signal and pair.
+    if (
+      isTempleSwipeCode(code) &&
+      this.data.showDemoFallback &&
+      !(this.data.h10Devices || []).length
+    ) {
+      const nowSwipe = Date.now();
+      if (this._lastH10SwipeAt && nowSwipe - this._lastH10SwipeAt < TEMPLE_SWIPE_DEBOUNCE_MS) {
+        try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+        return;
+      }
+      this._lastH10SwipeAt = nowSwipe;
+      try { event && event.preventDefault && event.preventDefault(); } catch (e) { /* ignore */ }
+      const delta = templeSwipeDelta(code) || 1;
+      this.setData({
+        ctaFocus: nextConnectCtaFocus(this.data.ctaFocus, delta, true)
+      });
+      return;
+    }
+
     // Temple swipe advances focus through detected H10 list.
     if (isTempleSwipeCode(code) && (this.data.h10Devices || []).length > 0) {
       const nowSwipe = Date.now();
@@ -1079,6 +1226,13 @@ export default {
       const now = Date.now();
       if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
       this._lastEnterAt = now;
+      if (
+        connectTempleEnterAction(this._demoFallbackState()) === 'demo' &&
+        this.data.selectPhase === 'none'
+      ) {
+        this.activateDemoFallback();
+        return;
+      }
       // Single temple click pairs the focused H10 when a list is present.
       if ((this.data.h10Devices || []).length > 0 && this.data.selectPhase === 'none') {
         this.pairSensor();
@@ -1168,10 +1322,17 @@ export default {
     </view>
   </view>
 
-  <!-- Band: CTA button (pair/idle/error states only) -->
-  <view class="cta-row" ink:if="{{selectPhase === 'none'}}">
-    <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}}" bindtap="_activatePrimary">
-      <text class="cta-text">{{buttonLabel}}</text>
+  <!-- Band: demo fallback above pair when no H10 is listed after a short wait -->
+  <view class="cta-stack" ink:if="{{selectPhase === 'none'}}">
+    <view class="cta-row" ink:if="{{showDemoFallback}}">
+      <view class="cta {{ctaFocus === 'demo' ? 'cta-focused' : 'cta-unfocused'}}" bindtap="activateDemoFallback">
+        <text class="cta-text">use demo signal</text>
+      </view>
+    </view>
+    <view class="cta-row">
+      <view class="cta {{buttonDisabled ? 'cta-disabled' : ''}} {{showDemoFallback && ctaFocus !== 'pair' ? 'cta-unfocused' : ''}}" bindtap="_activatePrimary">
+        <text class="cta-text">{{buttonLabel}}</text>
+      </view>
     </view>
   </view>
 
@@ -1460,6 +1621,15 @@ export default {
 }
 
 /* Band: CTA button — 44px (pair / protocol NEXT / rounds BEGIN) */
+.cta-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.cta-stack .cta-row {
+  height: 36px;
+}
 .cta-row {
   height: 44px;
   display: flex;
@@ -1480,6 +1650,18 @@ export default {
   font-size: 11px;
   font-weight: 500;
   color: #40ff5e;
+}
+.cta.cta-focused {
+  border-color: #40ff5e;
+}
+.cta.cta-focused .cta-text {
+  color: #40ff5e;
+}
+.cta.cta-unfocused {
+  border-color: rgba(64,255,94,0.40);
+}
+.cta.cta-unfocused .cta-text {
+  color: rgba(64,255,94,0.40);
 }
 .cta.cta-disabled {
   border-color: rgba(64,255,94,0.24);
