@@ -15,6 +15,8 @@ import {
   detectCueFeatures,
   getCueLeadMs,
   isCueLeadMeasured,
+  isPcmCueFormat,
+  pcmBytesToAudioBuffer,
   planCueEvents,
   resetCueLeadToPlaceholder,
   resetSpeechPlayerLatencyToPlaceholder,
@@ -540,5 +542,130 @@ describe('CueBank prepare', () => {
     const status = bank.notePrepareIncomplete('session start wait elapsed');
     assert.equal(status.ready, false);
     assert.match(status.warning, /did not complete/);
+  });
+
+  it('builds a playable buffer from PCM cue bytes instead of decodeAudioData', async () => {
+    assert.equal(isPcmCueFormat('pcm'), true);
+    assert.equal(isPcmCueFormat('mp3'), false);
+    const pcm = new Uint8Array(8);
+    const view = new DataView(pcm.buffer);
+    view.setInt16(0, 0, true);
+    view.setInt16(2, 16384, true);
+    view.setInt16(4, -16384, true);
+    view.setInt16(6, 0, true);
+
+    let decodeCalls = 0;
+    class PcmAudioContext extends FakeAudioContext {
+      decodeAudioData() {
+        decodeCalls += 1;
+        return Promise.reject(new Error('decodeAudioData wants encoded audio'));
+      }
+    }
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const globalObj = {
+      AudioContext: PcmAudioContext,
+      AudioBufferSourceNode: FakeSourceProto,
+      SpeechSynthesisUtterance: Utterance,
+      SpeechAudioPlayer: class {
+        play() {}
+      },
+      speechSynthesis: {
+        speak() {},
+        async synthesize() {
+          return {
+            audioConfig: { format: 'pcm', sampleRate: 16000, channels: 1, sampleFormat: 's16' },
+            finished: Promise.resolve({ duration: 0.1 }),
+            addEventListener(type, fn) {
+              if (type === 'chunk') fn({ audio: pcm });
+            },
+          };
+        },
+      },
+    };
+    const engine = new AudioEngine({
+      AudioContext: PcmAudioContext,
+      global: { AudioContext: PcmAudioContext, AudioBufferSourceNode: FakeSourceProto },
+      schedule: () => 1,
+      clearSchedule: () => {},
+    });
+    await engine.start();
+    const bank = new CueBank({
+      engine,
+      global: globalObj,
+      storage: { getItem: () => null, setItem() {} },
+      schedule: (fn) => {
+        fn();
+        return 1;
+      },
+      clearSchedule: () => {},
+    });
+    const status = await bank.prepare();
+    assert.equal(status.path, 'webaudio');
+    assert.equal(decodeCalls, 0);
+    const clip = bank.clips.get(CueId.BREATHE_IN);
+    assert.ok(clip?.buffer);
+    assert.equal(clip.buffer.sampleRate, 16000);
+    const built = pcmBytesToAudioBuffer(engine.ctx, pcm, {
+      format: 'pcm',
+      sampleRate: 16000,
+      channels: 1,
+      sampleFormat: 's16',
+    });
+    assert.ok(built);
+    assert.ok(Math.abs(built.getChannelData()[1] - 0.5) < 1e-6);
+  });
+
+  it('falls back to SpeechAudioPlayer when a webaudio cue has no decoded buffer', async () => {
+    let playCalls = 0;
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const globalObj = {
+      AudioContext: FakeAudioContext,
+      AudioBufferSourceNode: FakeSourceProto,
+      SpeechSynthesisUtterance: Utterance,
+      SpeechAudioPlayer: class {
+        play() {
+          playCalls += 1;
+        }
+      },
+      speechSynthesis: {
+        speak() {},
+        async synthesize() {
+          return {
+            audioConfig: { format: 'mp3' },
+            finished: Promise.resolve({ duration: 0.2 }),
+            addEventListener(type, fn) {
+              if (type === 'chunk') fn({ audio: new Uint8Array([1, 2, 3, 4]) });
+            },
+          };
+        },
+      },
+    };
+    const engine = makeEngine();
+    await engine.start();
+    const bank = new CueBank({
+      engine,
+      global: globalObj,
+      storage: { getItem: () => null, setItem() {} },
+      schedule: (fn) => {
+        fn();
+        return 1;
+      },
+      clearSchedule: () => {},
+    });
+    await bank.prepare();
+    assert.equal(bank.path, 'webaudio');
+    for (const clip of bank.clips.values()) clip.buffer = null;
+    const tl = adaptiveTimeline(6);
+    bank.followSession({ phase: 'PACED', timeline: tl, phaseStartedAt: 0 }, () => 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(playCalls >= 1);
   });
 });

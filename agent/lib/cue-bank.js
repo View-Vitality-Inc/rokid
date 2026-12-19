@@ -694,11 +694,75 @@ export async function synthesizeCueBytes(globalObj, text, voiceId = CUE_VOICE_ID
   // Chunks can land on the same turn as `finished`; yield once before concat.
   await new Promise((resolve) => setTimeout(resolve, 0));
   harvestBufferedTaskAudio(task, chunks);
-  const format = task?.audioConfig?.format || task?.audioConfig?.mimeType || 'mp3';
+  const audioConfig = task?.audioConfig || null;
+  const format = audioConfig?.format || audioConfig?.mimeType || 'mp3';
   if (!chunks.length) {
     console.warn(`Cue synthesize captured no audio chunks for "${String(text || '')}".`);
   }
-  return { bytes: concatBytes(chunks), format: String(format), task };
+  return { bytes: concatBytes(chunks), format: String(format), audioConfig, task };
+}
+
+/**
+ * True when synthesize() actually produced PCM rather than encoded audio.
+ * `preferredFormat: 'mp3'` is only a hint; `decodeAudioData` wants encoded bytes.
+ * @param {unknown} format
+ * @param {{ sampleFormat?: string, mimeType?: string } | null} [audioConfig]
+ */
+export function isPcmCueFormat(format, audioConfig = null) {
+  const tokens = [format, audioConfig?.sampleFormat, audioConfig?.mimeType]
+    .filter(Boolean)
+    .map((v) => String(v).toLowerCase());
+  return tokens.some(
+    (v) =>
+      v === 'pcm' ||
+      v === 'raw' ||
+      v.includes('pcm') ||
+      v.includes('l16') ||
+      v === 's16' ||
+      v === 's16le' ||
+      v.includes('float32') ||
+      v.includes('f32'),
+  );
+}
+
+/**
+ * Build an AudioBuffer from PCM cue bytes. Returns null if the context cannot.
+ * @param {any} ctx
+ * @param {Uint8Array} bytes
+ * @param {{ sampleRate?: number, channels?: number, sampleFormat?: string, format?: string } | null} [audioConfig]
+ */
+export function pcmBytesToAudioBuffer(ctx, bytes, audioConfig = null) {
+  if (!ctx || typeof ctx.createBuffer !== 'function' || !bytes?.byteLength) return null;
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const channels = audioConfig?.channels === 2 ? 2 : 1;
+  const sampleRate =
+    Number(audioConfig?.sampleRate) > 0 ? Number(audioConfig.sampleRate) : ctx.sampleRate || 16000;
+  const sampleFormat = String(audioConfig?.sampleFormat || audioConfig?.format || 's16').toLowerCase();
+  const floatSamples = sampleFormat.includes('f32') || sampleFormat.includes('float');
+  const bytesPerSample = floatSamples ? 4 : 2;
+  const frameCount = Math.floor(u8.byteLength / (bytesPerSample * channels));
+  if (!(frameCount > 0)) return null;
+  const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  try {
+    const buffer = ctx.createBuffer(channels, frameCount, sampleRate);
+    for (let ch = 0; ch < channels; ch++) {
+      const channel = new Float32Array(frameCount);
+      for (let i = 0; i < frameCount; i++) {
+        const offset = (i * channels + ch) * bytesPerSample;
+        channel[i] = floatSamples ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32768;
+      }
+      if (typeof buffer.copyToChannel === 'function') {
+        buffer.copyToChannel(channel, ch);
+      } else if (typeof buffer.getChannelData === 'function') {
+        buffer.getChannelData(ch).set(channel);
+      } else {
+        return null;
+      }
+    }
+    return buffer;
+  } catch {
+    return null;
+  }
 }
 
 function decodeAudioData(ctx, arrayBuffer) {
@@ -750,7 +814,7 @@ export class CueBank {
     this.path = 'none';
     this.ready = false;
     this.warning = null;
-    /** @type {Map<string, { bytes: Uint8Array, format: string, buffer: any, durationMs: number, task: any }>} */
+    /** @type {Map<string, { bytes: Uint8Array, format: string, audioConfig: any, buffer: any, durationMs: number, task: any }>} */
     this.clips = new Map();
     this._timeline = null;
     this._orch = null;
@@ -844,6 +908,7 @@ export class CueBank {
         this.clips.set(id, {
           bytes: hit.bytes,
           format: hit.format,
+          audioConfig: { format: hit.format },
           buffer: null,
           durationMs: estimateCueDurationMs(CUE_TEXTS[id]),
           task: null,
@@ -873,6 +938,7 @@ export class CueBank {
             this.clips.set(id, {
               bytes: rendered.bytes,
               format: rendered.format,
+              audioConfig: rendered.audioConfig || { format: rendered.format },
               buffer: null,
               durationMs: estimateCueDurationMs(CUE_TEXTS[id]),
               task: rendered.task,
@@ -882,6 +948,7 @@ export class CueBank {
             this.clips.set(id, {
               bytes: new Uint8Array(0),
               format: rendered.format,
+              audioConfig: rendered.audioConfig || { format: rendered.format },
               buffer: null,
               durationMs: estimateCueDurationMs(CUE_TEXTS[id]),
               task: rendered.task,
@@ -901,11 +968,20 @@ export class CueBank {
         const clip = this.clips.get(id);
         if (!clip?.bytes?.byteLength) continue;
         try {
-          const copy = clip.bytes.buffer.slice(
-            clip.bytes.byteOffset,
-            clip.bytes.byteOffset + clip.bytes.byteLength,
-          );
-          const buffer = await decodeAudioData(ctx, copy);
+          let buffer = null;
+          if (isPcmCueFormat(clip.format, clip.audioConfig)) {
+            buffer = pcmBytesToAudioBuffer(ctx, clip.bytes, {
+              ...(clip.audioConfig || {}),
+              format: clip.format,
+            });
+          }
+          if (!buffer && typeof ctx.decodeAudioData === 'function') {
+            const copy = clip.bytes.buffer.slice(
+              clip.bytes.byteOffset,
+              clip.bytes.byteOffset + clip.bytes.byteLength,
+            );
+            buffer = await decodeAudioData(ctx, copy);
+          }
           clip.buffer = buffer;
           if (buffer?.duration) clip.durationMs = buffer.duration * 1000;
         } catch {
@@ -1006,7 +1082,12 @@ export class CueBank {
     this.scheduled.push({ ...ev, path: this.path, durationMs });
 
     if (this.path === 'webaudio') {
-      this._playWebAudio(ev, clip);
+      if (clip?.buffer) {
+        this._playWebAudio(ev, clip);
+        return;
+      }
+      // A missing decoded buffer used to skip the cue with no fallback.
+      this._playSpeechPlayer(ev, clip, nowMs);
       return;
     }
     if (this.path === 'speech-player') {
@@ -1051,6 +1132,8 @@ export class CueBank {
         if (clip && rendered) {
           clip.task = task;
           if (rendered.bytes?.byteLength) clip.bytes = rendered.bytes;
+          if (rendered.audioConfig) clip.audioConfig = rendered.audioConfig;
+          if (rendered.format) clip.format = rendered.format;
         }
       }
       if (!task || typeof g.SpeechAudioPlayer !== 'function') return;

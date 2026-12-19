@@ -20,6 +20,7 @@ import { BOX_PROTOCOLS } from '../../lib/constants.js';
 import {
   cosineEase,
   createBreathClock,
+  formatBoxPhaseSeconds,
   labelForBreathPhase
 } from '../../lib/breath-timeline.js';
 import {
@@ -527,10 +528,10 @@ export default {
     } else if (this._protocolId) {
       // Box breathing — show protocol id + 4-phase timing
       rate = 'box ' + this._protocolId;
-      var iS = pacer.inhaleS != null ? pacer.inhaleS : 0;
-      var hiS = pacer.holdInS != null ? pacer.holdInS : 0;
-      var eS = pacer.exhaleS != null ? pacer.exhaleS : 0;
-      var hoS = pacer.holdOutS != null ? pacer.holdOutS : 0;
+      var iS = formatBoxPhaseSeconds(pacer.inhaleS);
+      var hiS = formatBoxPhaseSeconds(pacer.holdInS);
+      var eS = formatBoxPhaseSeconds(pacer.exhaleS);
+      var hoS = formatBoxPhaseSeconds(pacer.holdOutS);
       timing = iS + 's \u2191  ' + hiS + 's \u00B7  ' + eS + 's \u2193  ' + hoS + 's \u00B7';
     } else {
       rate = (pacer.rateBpm != null ? pacer.rateBpm.toFixed(1) : '6.0') + ' bpm';

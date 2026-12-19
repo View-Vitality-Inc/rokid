@@ -6,6 +6,7 @@ import {
   BreathTimeline,
   cosineEase,
   createBreathClock,
+  formatBoxPhaseSeconds,
   labelForBreathPhase,
 } from '../../agent/lib/breath-timeline.js';
 import { createClock } from '../../agent/lib/clock.js';
@@ -223,6 +224,32 @@ describe('10-minute schedule', () => {
     assert.equal(cosineEase(0), 0);
     assert.equal(cosineEase(1), 1);
     assert.equal(labelForBreathPhase(hold.phase), 'HOLD');
+  });
+
+  it('keeps box HUD phase seconds as integers on a float session clock', () => {
+    const box = new BoxPacer({
+      id: '4-4-4-4',
+      inhaleS: 4,
+      holdInS: 4,
+      exhaleS: 4,
+      holdOutS: 4,
+      rounds: 3,
+    });
+    const start = 107.327917;
+    const tl = new BreathTimeline({ generator: box, rateBpm: box.rateBpm });
+    tl.start(start);
+    tl.ensureLookahead(start + 16_000 * 8);
+    for (let cycle = 0; cycle < 8; cycle++) {
+      const timing = tl.cycleTiming(start + cycle * 16_000 + 50);
+      for (const seconds of [timing.inhaleS, timing.holdInS, timing.exhaleS, timing.holdOutS]) {
+        assert.equal(seconds, 4);
+        assert.equal(formatBoxPhaseSeconds(seconds), '4');
+        assert.equal(String(seconds), '4');
+      }
+    }
+    assert.equal(formatBoxPhaseSeconds(3.999999999999999), '4');
+    assert.equal(formatBoxPhaseSeconds(4.0000000000000036), '4');
+    assert.equal(formatBoxPhaseSeconds(null), '0');
   });
 });
 
