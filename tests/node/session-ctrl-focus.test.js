@@ -47,4 +47,22 @@ describe('session temple swipe', () => {
     assert.match(sessionInk, /this\._graphsOn !== false/);
     assert.match(sessionInk, /graphsChip: next \? 'GRAPHS' : 'GRAPHS OFF'/);
   });
+
+  it('adds a focus chip and hides the session HUD in focus mode', () => {
+    assert.match(sessionInk, /bindtap="toggleFocusMode"/);
+    assert.match(sessionInk, />focus</);
+    assert.match(sessionInk, /ctrlFocus === 'focus'/);
+    assert.match(sessionInk, /this\.data\.ctrlFocus === 'focus'/);
+    assert.match(sessionInk, /setFocusMode\(on\)/);
+    assert.match(sessionInk, /showHud: !next/);
+    assert.match(sessionInk, /focusFlowerRadius/);
+    assert.match(sessionInk, /id="focusCanvas"/);
+    assert.match(sessionInk, /width="352" height="352"/);
+    const enter = sessionInk.slice(
+      sessionInk.indexOf('_handleEnter()'),
+      sessionInk.indexOf('_clearStopConfirm()'),
+    );
+    assert.match(enter, /if \(this\.data\.focusMode\)/);
+    assert.match(enter, /this\.setFocusMode\(false\)/);
+  });
 });

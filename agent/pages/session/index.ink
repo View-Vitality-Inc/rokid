@@ -47,6 +47,12 @@ import {
   saveVolumes
 } from '../../lib/session-prefs.js';
 import {
+  SESSION_SCREEN_H,
+  SESSION_SCREEN_W,
+  focusFitDiameter,
+  focusFlowerRadius
+} from '../../lib/session-focus.js';
+import {
   createSyncReadout,
   formatSyncDebugLines
 } from '../../lib/sync-readout.js';
@@ -119,6 +125,7 @@ export default {
     voiceChip: 'VOICE ON',
     musicChip: 'MUSIC',
     eyesClosed: false,
+    focusMode: false,
     ctrlFocus: '',
     showHud: true,
     eyesGlyph: '\u25CB',
@@ -436,6 +443,11 @@ export default {
       progress = at.progress;
     }
 
+    if (this.data.focusMode) {
+      this._drawFocusFlower(breathPhase, progress);
+      return;
+    }
+
     if (this.data.eyesClosed) {
       const glyph = glyphForBreathPhase(
         this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN'
@@ -497,6 +509,32 @@ export default {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, cx, cy + 2 * r + 10);
+  },
+
+  _drawFocusFlower(breathPhase, progress) {
+    const ctx = wx.createCanvasContext('focusCanvas');
+    if (!ctx) return;
+    const size = focusFitDiameter(SESSION_SCREEN_W, SESSION_SCREEN_H);
+    const cx = size / 2;
+    const cy = size / 2;
+    const paced =
+      this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN';
+    // Baseline has no cadence: hold the expanded flower. Paced phases exaggerate
+    // from a 1px contraction to a circle whose diameter is min(screen).
+    const r = paced
+      ? focusFlowerRadius(breathPhase, progress, {
+          width: SESSION_SCREEN_W,
+          height: SESSION_SCREEN_H
+        })
+      : focusFlowerRadius('HOLD_IN', 1, {
+          width: SESSION_SCREEN_W,
+          height: SESSION_SCREEN_H
+        });
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.lineWidth = r * 6 <= 2 ? 1 : 2;
+    ctx.strokeStyle = 'rgba(64,255,94,1)';
+    this._strokeFlowerOfLife(ctx, cx, cy, r);
   },
 
   _startRaf() {
@@ -649,6 +687,7 @@ export default {
 
     const showCanvas = phase !== 'SUMMARY';
     const eyesClosed = Boolean(this.data.eyesClosed);
+    const focusMode = Boolean(this.data.focusMode);
     let eyesGlyph = this.data.eyesGlyph || '\u25CB';
     if (eyesClosed && this._orch && this._orch.timeline && (phase === 'PACED' || phase === 'COOLDOWN')) {
       eyesGlyph = glyphForBreathPhase(this._orch.timeline.at(this._sessionNow()).phase);
@@ -668,10 +707,10 @@ export default {
       sessionPhase: phase,
       phaseLabel: phaseLabel,
       countdownText: countdown,
-      showSkip: phase === 'BASELINE' && !eyesClosed,
+      showSkip: phase === 'BASELINE' && !eyesClosed && !focusMode,
       showCanvas: showCanvas,
-      showGraphs: showCanvas && !this.data.showError && !eyesClosed && this._graphsOn !== false,
-      showHud: !eyesClosed,
+      showGraphs: showCanvas && !this.data.showError && !eyesClosed && !focusMode && this._graphsOn !== false,
+      showHud: !eyesClosed && !focusMode,
       eyesGlyph: eyesGlyph,
       showError: false,
       ringLabel: ringLabel,
@@ -715,8 +754,8 @@ export default {
 
     this.setData(patch);
 
-    // Manage RAF based on phase
-    if (phase === 'PACED' || phase === 'COOLDOWN') {
+    // Manage RAF based on phase. Focus mode keeps the centered flower painted.
+    if (this.data.focusMode || phase === 'PACED' || phase === 'COOLDOWN') {
       if (!this._rafId) this._startRaf();
     } else {
       this._stopRaf();
@@ -739,6 +778,7 @@ export default {
       statusLabel: 'disconnected',
       hrFreshness: 'stale',
       eyesClosed: false,
+      focusMode: false,
       showHud: true
     });
   },
@@ -758,6 +798,14 @@ export default {
       if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
       this._lastEnterAt = now;
       this.setEyesClosed(false);
+      return;
+    }
+    // Focus mode hides the chip row. One temple tap restores the session HUD.
+    if (this.data.focusMode) {
+      const now = Date.now();
+      if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
+      this._lastEnterAt = now;
+      this.setFocusMode(false);
       return;
     }
     if (this.data.sessionPhase === 'COOLDOWN' || this.data.sessionPhase === 'SUMMARY') {
@@ -827,6 +875,7 @@ export default {
       statusGlyph: '\u25CB',
       statusLabel: 'connecting',
       eyesClosed: false,
+      focusMode: false,
       showHud: true,
       eyesGlyph: '\u25CB'
     });
@@ -925,6 +974,7 @@ export default {
       !this.data.showError;
     this.setData({
       eyesClosed: next,
+      focusMode: next ? false : this.data.focusMode,
       showHud: !next,
       ctrlFocus: next ? '' : this.data.ctrlFocus,
       showGraphs: showGraphs
@@ -964,10 +1014,50 @@ export default {
         next &&
         this.data.showCanvas &&
         !this.data.showError &&
-        !this.data.eyesClosed
+        !this.data.eyesClosed &&
+        !this.data.focusMode
     });
     if (next) this._paintGraphs();
     this._confirmTick();
+  },
+
+  setFocusMode(on) {
+    const next = Boolean(on);
+    const showGraphs =
+      !next &&
+      !this.data.eyesClosed &&
+      this._graphsOn !== false &&
+      this.data.showCanvas &&
+      !this.data.showError;
+    this.setData({
+      focusMode: next,
+      eyesClosed: next ? false : this.data.eyesClosed,
+      showHud: !next,
+      ctrlFocus: next ? '' : this.data.ctrlFocus,
+      showGraphs: showGraphs
+    });
+    if (next) {
+      this._startRaf();
+      this._drawBreathRing();
+    } else if (this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN') {
+      this._startRaf();
+      if (showGraphs) this._paintGraphs();
+    } else {
+      this._stopRaf();
+      if (this.data.sessionPhase === 'BASELINE') this._drawStaticRing();
+      if (showGraphs) this._paintGraphs();
+    }
+    this._confirmTick();
+  },
+
+  toggleFocusMode() {
+    this._kickSpeech();
+    this.setFocusMode(!this.data.focusMode);
+  },
+
+  exitFocusMode() {
+    this._kickSpeech();
+    if (this.data.focusMode) this.setFocusMode(false);
   },
 
   _activateCtrlFocus() {
@@ -975,6 +1065,7 @@ export default {
     else if (this.data.ctrlFocus === 'music') this.toggleMusic();
     else if (this.data.ctrlFocus === 'eyes') this.toggleEyesClosed();
     else if (this.data.ctrlFocus === 'graphs') this.toggleGraphs();
+    else if (this.data.ctrlFocus === 'focus') this.toggleFocusMode();
   },
 
   exitEyesClosed() {
@@ -1069,7 +1160,7 @@ export default {
         this.toggleDevOverlay();
         return;
       }
-      if (!this.data.eyesClosed) {
+      if (!this.data.eyesClosed && !this.data.focusMode) {
         this.setData({ ctrlFocus: cycleSessionCtrlFocus(this.data.ctrlFocus) });
       }
       return;
@@ -1133,10 +1224,15 @@ export default {
 };
 </script>
 
-<page class="page-root {{eyesClosed ? 'page-eyes-closed' : ''}}">
+<page class="page-root {{eyesClosed ? 'page-eyes-closed' : ''}} {{focusMode ? 'page-focus' : ''}}">
   <!-- Eyes-closed HUD: one small phase glyph at ~40% opacity. Same timeline. -->
   <view ink:if="{{eyesClosed}}" class="eyes-closed-band" bindtap="exitEyesClosed">
     <text class="eyes-glyph">{{eyesGlyph}}</text>
+  </view>
+
+  <!-- Focus mode: hide session UI and center an exaggerated Flower of Life. -->
+  <view class="focus-band {{focusMode ? '' : 'focus-hidden'}}" bindtap="exitFocusMode">
+    <canvas id="focusCanvas" class="focus-canvas" width="352" height="352"></canvas>
   </view>
 
   <!-- Band 1: phase + countdown (+ SKIP under timer during baseline) -->
@@ -1183,7 +1279,7 @@ export default {
     <text class="timing">{{timingText}}</text>
   </view>
 
-  <!-- Session controls: tap fallbacks for voice / music / eyes-closed / graphs -->
+  <!-- Session controls: tap fallbacks for voice / music / eyes-closed / graphs / focus -->
   <view class="ctrl-row" ink:if="{{showHud}}">
     <view class="ctrl-chip {{ctrlFocus === 'voice' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleVoice">
       <text class="ctrl-chip-text">{{voiceChip}}</text>
@@ -1196,6 +1292,9 @@ export default {
     </view>
     <view class="ctrl-chip {{ctrlFocus === 'graphs' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleGraphs">
       <text class="ctrl-chip-text">{{graphsChip}}</text>
+    </view>
+    <view class="ctrl-chip {{ctrlFocus === 'focus' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleFocusMode">
+      <text class="ctrl-chip-text">focus</text>
     </view>
   </view>
 
@@ -1236,6 +1335,26 @@ export default {
 }
 .page-eyes-closed {
   justify-content: center;
+}
+.page-focus {
+  padding: 0;
+  justify-content: center;
+}
+.focus-band {
+  width: 480px;
+  height: 352px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.focus-hidden {
+  height: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+.focus-canvas {
+  width: 352px;
+  height: 352px;
 }
 .eyes-closed-band {
   width: 100%;
