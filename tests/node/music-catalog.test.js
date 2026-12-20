@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { AudioEngine } from '../../agent/lib/audio-engine.js';
+import {
+  AudioEngine,
+  OCEAN_DRONE_HZ,
+  OCEAN_GAIN,
+  OCEAN_HIGHPASS_HZ,
+} from '../../agent/lib/audio-engine.js';
 import {
   DEFAULT_MUSIC_CHOICE,
   MUSIC_BUS_LEVEL,
@@ -264,6 +269,19 @@ describe('AudioEngine music bus', () => {
     let nowMs = 0;
     engine.followSession({ phase: 'BASELINE', phaseStartedAt: 0, cooldownMs: COOLDOWN_MS }, () => nowMs);
     assert.ok(engine.ctx.oscillators.length >= 3);
+    assert.ok(engine.ctx.oscillators.every((osc) => osc.type === 'sine'));
+    assert.ok(engine.ctx.oscillators.every((osc) => osc.frequency.value >= OCEAN_DRONE_HZ));
+    assert.equal(engine._oceanHighpass.type, 'highpass');
+    assert.equal(engine._oceanHighpass.frequency.value, OCEAN_HIGHPASS_HZ);
+    assert.ok(
+      engine._oceanGain.gain.events.some(
+        (e) => e.type === 'ramp' && Math.abs(e.value - OCEAN_GAIN) < 1e-9,
+      ),
+    );
+    assert.equal(
+      engine._oceanFilter.frequency.events.some((e) => e.type === 'cancel'),
+      false,
+    );
     assert.ok(engine.scheduled.some((s) => s.kind === 'music-fade' && s.fade === 'in'));
     const fade = engine.musicBus.gain.events.filter((e) => e.type === 'ramp');
     assert.ok(fade.some((e) => Math.abs(e.value - MUSIC_BUS_LEVEL) < 1e-9));

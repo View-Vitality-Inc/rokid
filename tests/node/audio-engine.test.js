@@ -390,6 +390,24 @@ describe('AudioEngine', () => {
     assert.ok(engine._filter.frequency.events.some((e) => e.type === 'ramp'));
   });
 
+  it('does not cancel the running swell ramp when the lookahead window grows', async () => {
+    const engine = makeEngine();
+    await engine.start();
+    const pacer = new AdaptivePacer();
+    const tl = new BreathTimeline({ generator: pacer, rateBpm: 6 });
+    tl.start(0);
+    let nowMs = 0;
+    engine.followSession({ phase: 'PACED', timeline: tl }, () => nowMs);
+    const cancelsAfterStart = engine._swellGain.gain.events.filter((e) => e.type === 'cancel').length;
+    nowMs = 2600;
+    engine.ctx.currentTime = 2.6;
+    engine.tick();
+    const cancelsAfterLookahead = engine._swellGain.gain.events.filter((e) => e.type === 'cancel').length;
+    assert.equal(cancelsAfterLookahead, cancelsAfterStart);
+    assert.ok(engine.scheduled.some((s) => s.phase === 'INHALE'));
+  });
+
+
   it('reschedules future ramps after a rate change at the next inhale', async () => {
     const engine = makeEngine();
     await engine.start();
@@ -439,22 +457,5 @@ describe('AudioEngine', () => {
     const holdOut = planSwellRamps(tl.segments, 12500, 14000);
     assert.equal(holdOut[0].phase, 'HOLD_OUT');
     assert.equal(holdOut[0].gainFrom, GAIN_HOLD_OUT);
-  });
-
-  it('does not cancel the running swell ramp when the lookahead window grows', async () => {
-    const engine = makeEngine();
-    await engine.start();
-    const pacer = new AdaptivePacer();
-    const tl = new BreathTimeline({ generator: pacer, rateBpm: 6 });
-    tl.start(0);
-    let nowMs = 0;
-    engine.followSession({ phase: 'PACED', timeline: tl }, () => nowMs);
-    const cancelsAfterStart = engine._swellGain.gain.events.filter((e) => e.type === 'cancel').length;
-    nowMs = 2600;
-    engine.ctx.currentTime = 2.6;
-    engine.tick();
-    const cancelsAfterLookahead = engine._swellGain.gain.events.filter((e) => e.type === 'cancel').length;
-    assert.equal(cancelsAfterLookahead, cancelsAfterStart);
-    assert.ok(engine.scheduled.some((s) => s.phase === 'INHALE'));
   });
 });
