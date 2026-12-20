@@ -12,6 +12,8 @@ export default {
     lastSummary: null,
     /** { bpm, hrv, t0, t1 } from session graph model for summary full-session charts */
     lastSessionSeries: null,
+    /** Last catalog choice: ocean | rain | piano | none */
+    musicChoice: 'none',
   },
   onLaunch() {
     // Wellness and guided breathing only. Not a medical device. Not for diagnosis or treatment.

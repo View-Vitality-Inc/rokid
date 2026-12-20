@@ -5,7 +5,7 @@ Prefer Phase 4 BLE risk surfacing and Dec 20 submission quality first.
 
 | Stretch | Stance |
 | --- | --- |
-| Web Audio inhale/exhale tones | Milestone B: generated breath swell on the timeline clock. Device sync **UNVERIFIED**. Voice cues and music are later milestones. |
+| Web Audio inhale/exhale tones | Milestone B: generated breath swell. Milestone C: cue bank. Milestone D: music catalog. Device playback **UNVERIFIED**. |
 | LLM one-liner (`LanguageModel`) | Not wired. TTS uses template `buildSummarySpeech` only. |
 | Chinese strings | Not wired. English-only HUD + disclaimer. |
 
