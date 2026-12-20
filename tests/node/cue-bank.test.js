@@ -24,6 +24,7 @@ import {
   selectCuePlaybackPath,
   setMeasuredCueLeadMs,
   setStartWhenReliable,
+  startLiveSpeechCue,
   synthesizeCueBytes,
   thinningStage,
 } from '../../agent/lib/cue-bank.js';
@@ -734,5 +735,85 @@ describe('CueBank prepare', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.ok(playCalls >= 1);
     assert.equal(volumeSet, 1);
+  });
+
+  it('plays SpeechAudioPlayer on a live task before synthesize finished', async () => {
+    let playCalls = 0;
+    let playedBeforeFinished = false;
+    let playTask = null;
+    const prepareTasks = [];
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const globalObj = {
+      AudioContext: FakeAudioContext,
+      AudioBufferSourceNode: FakeSourceProto,
+      SpeechSynthesisUtterance: Utterance,
+      SpeechAudioPlayer: class {
+        constructor(task) {
+          this.task = task;
+          this.audioPlayer = { volume: 0.2 };
+        }
+        play() {
+          playCalls += 1;
+          playTask = this.task;
+          playedBeforeFinished = this.task?.state !== 'completed';
+        }
+      },
+      speechSynthesis: {
+        speak() {},
+        async synthesize() {
+          let resolveFinished;
+          const task = {
+            state: 'running',
+            audioConfig: { format: 'mp3' },
+            finished: new Promise((resolve) => {
+              resolveFinished = resolve;
+            }),
+            addEventListener(type, fn) {
+              if (type === 'chunk') fn({ audio: new Uint8Array([1, 2, 3, 4]) });
+            },
+          };
+          const finish = () => {
+            task.state = 'completed';
+            resolveFinished({ duration: 0.2 });
+          };
+          if (prepareTasks.length < ALL_CUE_IDS.length) {
+            prepareTasks.push(task);
+            queueMicrotask(finish);
+          } else {
+            setTimeout(finish, 40);
+          }
+          return task;
+        },
+      },
+    };
+    const engine = makeEngine();
+    await engine.start();
+    const bank = new CueBank({
+      engine,
+      global: globalObj,
+      storage: { getItem: () => null, setItem() {} },
+      schedule: (fn) => {
+        fn();
+        return 1;
+      },
+      clearSchedule: () => {},
+    });
+    const status = await bank.prepare();
+    assert.equal(status.path, 'speech-player');
+    assert.equal(prepareTasks.length, ALL_CUE_IDS.length);
+    assert.ok(prepareTasks.every((task) => task.state === 'completed'));
+    const tl = adaptiveTimeline(6);
+    bank.followSession({ phase: 'PACED', timeline: tl, phaseStartedAt: 0 }, () => 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(playCalls >= 1);
+    assert.equal(playedBeforeFinished, true);
+    assert.equal(prepareTasks.includes(playTask), false);
+    const live = await startLiveSpeechCue(globalObj, 'Hold');
+    assert.ok(live?.player);
+    assert.equal(live.task.state, 'running');
   });
 });

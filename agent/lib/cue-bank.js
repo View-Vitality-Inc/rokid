@@ -722,6 +722,45 @@ export async function synthesizeCueBytes(globalObj, text, voiceId = CUE_VOICE_ID
 }
 
 /**
+ * Start a synthesize() task and play it immediately through SpeechAudioPlayer.
+ * Official AIUI samples attach the player and call play() before task.finished.
+ * A task that already completed during prepare is not reused.
+ *
+ * @param {any} globalObj
+ * @param {string} text
+ * @param {string} [voiceId]
+ * @returns {Promise<{ task: any, player: any } | null>}
+ */
+export async function startLiveSpeechCue(globalObj, text, voiceId = CUE_VOICE_ID) {
+  const g = globalObj || globalThis;
+  if (typeof g.speechSynthesis?.synthesize !== 'function') return null;
+  if (typeof g.SpeechSynthesisUtterance !== 'function') return null;
+  if (typeof g.SpeechAudioPlayer !== 'function') return null;
+  const utterance = new g.SpeechSynthesisUtterance(String(text || ''));
+  try {
+    utterance.voice = voiceId;
+  } catch {
+    /* voice assignment is best-effort */
+  }
+  const started = g.speechSynthesis.synthesize(utterance, {
+    subtitles: 'word',
+    audio: { preferredFormat: 'mp3' },
+  });
+  const task = started && typeof started.then === 'function' ? await started : started;
+  if (!task) return null;
+  const player = new g.SpeechAudioPlayer(task, { trackMode: 'hidden' });
+  try {
+    if (player?.audioPlayer && typeof player.audioPlayer.volume === 'number') {
+      player.audioPlayer.volume = 1;
+    }
+  } catch {
+    /* volume assignment is best-effort */
+  }
+  player.play();
+  return { task, player };
+}
+
+/**
  * True when synthesize() actually produced PCM rather than encoded audio.
  * `preferredFormat: 'mp3'` is only a hint; `decodeAudioData` wants encoded bytes.
  * @param {unknown} format
@@ -1142,30 +1181,27 @@ export class CueBank {
 
   async _startSpeechPlayer(ev, clip) {
     if (this._closed) return;
-    const g = this._global;
     try {
-      let task = clip?.task;
-      if ((!task || !clip?.bytes?.byteLength) && this.features.synthesize) {
-        const rendered = await synthesizeCueBytes(g, ev.text, CUE_VOICE_ID);
-        task = rendered?.task || task || null;
-        if (clip && rendered) {
-          clip.task = task;
-          if (rendered.bytes?.byteLength) clip.bytes = rendered.bytes;
-          if (rendered.audioConfig) clip.audioConfig = rendered.audioConfig;
-          if (rendered.format) clip.format = rendered.format;
+      // Prepare waits for synthesize() to finish so bytes can be cached.
+      // SpeechAudioPlayer must consume a live task: attach and play before
+      // finished, matching the AIUI sample. Do not replay the prepare task.
+      const live = await startLiveSpeechCue(this._global, ev.text, CUE_VOICE_ID);
+      if (this._closed) {
+        try {
+          live?.player?.stop?.();
+        } catch {
+          /* ignore */
         }
-      }
-      if (!task || typeof g.SpeechAudioPlayer !== 'function') return;
-      const player = new g.SpeechAudioPlayer(task, { trackMode: 'hidden' });
-      try {
-        if (player?.audioPlayer && typeof player.audioPlayer.volume === 'number') {
-          player.audioPlayer.volume = 1;
+        try {
+          live?.player?.destroy?.();
+        } catch {
+          /* ignore */
         }
-      } catch {
-        /* volume assignment is best-effort */
+        return;
       }
-      this._players.push(player);
-      player.play();
+      if (!live?.player) return;
+      if (clip) clip.task = live.task;
+      this._players.push(live.player);
     } catch (err) {
       this.warning = `SpeechAudioPlayer fallback failed (${String(err?.message || err)}).`;
     }
