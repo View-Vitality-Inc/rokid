@@ -46,6 +46,39 @@ const TIME_EPS_MS = 1e-3;
 /** Crossfade at the looping noise seam so the 2 s swell buffer does not click. */
 const NOISE_LOOP_FADE_SAMPLES_RATIO = 0.02;
 
+/** Mid of the brief's 9–12 dB duck. Linear gain = 10^(-dB/20). */
+export const DUCK_DEPTH_DB = 10.5;
+export const DUCK_ATTACK_S = 0.08;
+export const DUCK_RELEASE_S = 0.12;
+
+/**
+ * Convert a positive dB duck into a linear gain multiplier.
+ * @param {number} db
+ */
+export function duckGainFromDb(db) {
+  const depth = Number.isFinite(db) ? db : DUCK_DEPTH_DB;
+  return Math.pow(10, -Math.abs(depth) / 20);
+}
+
+/**
+ * Session both plays guidance and listens for voice commands.
+ * AIUI asks apps to set navigator.audioSession.type before play or record.
+ * Missing API is ignored.
+ *
+ * @param {any} [globalObj]
+ * @returns {string | null} the type after the attempt, or null if unavailable
+ */
+export function configureSessionAudioSession(globalObj = globalThis) {
+  try {
+    const session = globalObj?.navigator?.audioSession;
+    if (!session || !('type' in session)) return null;
+    session.type = 'play-and-record';
+    return session.type || 'play-and-record';
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Ocean Drift pad partials — detuned sines, no pulse.
  * The old 55 Hz triangle bed crackled on the glasses path: sub-bass rattled
@@ -63,20 +96,6 @@ const OCEAN_FILTER_SWEEP_HZ = 180;
 const OCEAN_FILTER_SWEEP_S = 18;
 export const OCEAN_GAIN = 0.38;
 const OCEAN_FADE_IN_S = 0.12;
-
-/** Mid of the brief's 9–12 dB duck. Linear gain = 10^(-dB/20). */
-export const DUCK_DEPTH_DB = 10.5;
-export const DUCK_ATTACK_S = 0.08;
-export const DUCK_RELEASE_S = 0.12;
-
-/**
- * Convert a positive dB duck into a linear gain multiplier.
- * @param {number} db
- */
-export function duckGainFromDb(db) {
-  const depth = Number.isFinite(db) ? db : DUCK_DEPTH_DB;
-  return Math.pow(10, -Math.abs(depth) / 20);
-}
 
 /**
  * Feature-detect the Web Audio pieces Milestone B (and later C) need.
@@ -600,6 +619,7 @@ export class AudioEngine {
    */
   async start() {
     if (this._closed) return this.status();
+    configureSessionAudioSession(this._global);
     if (!this.features.swellReady) {
       this._mode = 'unavailable';
       this._warning = this._missingWarning(this.features.missing);

@@ -214,7 +214,10 @@ export function selectCuePlaybackPath(features, opts = {}) {
     opts.startWhenReliable !== undefined
       ? opts.startWhenReliable
       : startWhenReliableOverride;
-  const startWhenOk = startWhen && override !== false;
+  // Presence of start(when) is not a glasses measurement. Until
+  // setStartWhenReliable(true), play synthesize() tasks through
+  // SpeechAudioPlayer / AudioPlayer, the documented speech output path.
+  const startWhenOk = startWhen && override === true;
   const canRenderOrCache = Boolean(f.synthesize) || Boolean(opts.hasCachedAudio);
   const utteranceOk = f.SpeechSynthesisUtterance !== false;
 
@@ -224,7 +227,23 @@ export function selectCuePlaybackPath(features, opts = {}) {
   if (f.synthesize && f.SpeechAudioPlayer && utteranceOk) {
     return 'speech-player';
   }
+  // Cached bytes and no TTS: Web Audio is the remaining playback path.
+  if (opts.hasCachedAudio && decode && startWhen && f.AudioContext !== false) {
+    return 'webaudio';
+  }
   return 'none';
+}
+
+/**
+ * A decode that resolves is not enough. Empty or zero-length buffers stay silent
+ * on the webaudio path and must fall back.
+ * @param {any} buffer
+ */
+export function isPlayableCueBuffer(buffer) {
+  if (!buffer) return false;
+  if (Number.isFinite(buffer.duration) && !(buffer.duration > 0)) return false;
+  if (Number.isFinite(buffer.length) && !(buffer.length > 0)) return false;
+  return true;
 }
 
 /**
@@ -556,21 +575,73 @@ export function createCueCache(opts = {}) {
   };
 }
 
-function waitTaskFinished(task) {
-  if (!task) return Promise.resolve();
-  if (task.finished && typeof task.finished.then === 'function') {
-    return task.finished.then(
-      () => task,
-      () => task,
-    );
+/** Cap wait for synthesize() completion so prepare cannot hang on `finished`. */
+export const SYNTH_FINISH_TIMEOUT_MS = 8000;
+
+/** Cap CueBank.prepare() so a stuck render cannot leave `ready` false forever. */
+export const CUE_PREPARE_TIMEOUT_MS = 12000;
+
+const armedChunkTasks = new WeakSet();
+
+function chunkAudio(ev) {
+  return ev?.audio || ev?.data?.audio || null;
+}
+
+/**
+ * Subscribe to task audio before any await. Safe to call more than once.
+ * @param {any} task
+ * @param {(ev: any) => void} onChunk
+ */
+export function armCueTaskChunkCapture(task, onChunk) {
+  if (!task || typeof task !== 'object' || typeof onChunk !== 'function') return;
+  if (armedChunkTasks.has(task)) return;
+  armedChunkTasks.add(task);
+  try {
+    if (typeof task.addEventListener === 'function') {
+      task.addEventListener('chunk', onChunk);
+    }
+  } catch {
+    /* ignore */
   }
+  try {
+    const prev = task.onchunk;
+    task.onchunk = (ev) => {
+      onChunk(ev);
+      if (typeof prev === 'function') prev(ev);
+    };
+  } catch {
+    /* ignore */
+  }
+}
+
+function harvestBufferedTaskAudio(task, chunks) {
+  if (!task || chunks.length) return;
+  const buffered = task.chunks || task.audioChunks || task.audio;
+  if (!buffered) return;
+  if (Array.isArray(buffered)) {
+    for (const item of buffered) {
+      const audio = chunkAudio(item) || item;
+      if (audio) chunks.push(audio);
+    }
+    return;
+  }
+  chunks.push(buffered);
+}
+
+function waitTaskFinished(task, timeoutMs = SYNTH_FINISH_TIMEOUT_MS) {
+  if (!task) return Promise.resolve();
   return new Promise((resolve) => {
     let done = false;
+    let timer = null;
     const finish = () => {
       if (done) return;
       done = true;
+      if (timer != null) clearTimeout(timer);
       resolve(task);
     };
+    if (task.finished && typeof task.finished.then === 'function') {
+      task.finished.then(finish, finish);
+    }
     try {
       if (typeof task.addEventListener === 'function') {
         task.addEventListener('end', finish);
@@ -581,12 +652,32 @@ function waitTaskFinished(task) {
       /* ignore */
     }
     if (typeof task.onend !== 'undefined') task.onend = finish;
-    setTimeout(finish, 8000);
+    timer = setTimeout(finish, timeoutMs);
   });
 }
 
 /**
+ * Resolve synthesize() and arm chunk capture in the same turn the task appears.
+ * @param {any} synthResult
+ * @param {(ev: any) => void} onChunk
+ * @returns {Promise<any>}
+ */
+function resolveArmedSynthesisTask(synthResult, onChunk) {
+  if (synthResult && typeof synthResult.then === 'function') {
+    return new Promise((resolve, reject) => {
+      synthResult.then((task) => {
+        armCueTaskChunkCapture(task, onChunk);
+        resolve(task);
+      }, reject);
+    });
+  }
+  armCueTaskChunkCapture(synthResult, onChunk);
+  return Promise.resolve(synthResult);
+}
+
+/**
  * Collect synthesize() audio chunks. Never calls speak().
+ * Arms chunk listeners as soon as the task exists, before waiting for audio.
  *
  * @param {any} globalObj
  * @param {string} text
@@ -605,35 +696,131 @@ export async function synthesizeCueBytes(globalObj, text, voiceId = CUE_VOICE_ID
   }
   const chunks = [];
   const onChunk = (ev) => {
-    const audio = ev?.audio || ev?.data?.audio;
+    const audio = chunkAudio(ev);
     if (audio) chunks.push(audio);
   };
-  const task = await g.speechSynthesis.synthesize(utterance, {
+  // Kick off synthesis, then arm capture in the fulfillment turn — do not
+  // await anything between the task appearing and the chunk subscription.
+  const started = g.speechSynthesis.synthesize(utterance, {
     subtitles: 'word',
     audio: { preferredFormat: 'mp3' },
   });
-  try {
-    if (typeof task.addEventListener === 'function') {
-      task.addEventListener('chunk', onChunk);
-    }
-  } catch {
-    /* ignore */
+  if (started && typeof started.then !== 'function') {
+    armCueTaskChunkCapture(started, onChunk);
   }
-  if ('onchunk' in task || task.onchunk == null) {
-    const prev = task.onchunk;
-    task.onchunk = (ev) => {
-      onChunk(ev);
-      if (typeof prev === 'function') prev(ev);
-    };
-  }
+  const task = await resolveArmedSynthesisTask(started, onChunk);
   await waitTaskFinished(task);
   // Chunks can land on the same turn as `finished`; yield once before concat.
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const format = task?.audioConfig?.format || task?.audioConfig?.mimeType || 'mp3';
-  if (!chunks.length && task?.audio) {
-    chunks.push(task.audio);
+  harvestBufferedTaskAudio(task, chunks);
+  const audioConfig = task?.audioConfig || null;
+  const format = audioConfig?.format || audioConfig?.mimeType || 'mp3';
+  if (!chunks.length) {
+    console.warn(`Cue synthesize captured no audio chunks for "${String(text || '')}".`);
   }
-  return { bytes: concatBytes(chunks), format: String(format), task };
+  return { bytes: concatBytes(chunks), format: String(format), audioConfig, task };
+}
+
+/**
+ * Start a synthesize() task and play it immediately through SpeechAudioPlayer.
+ * Official AIUI samples attach the player and call play() before task.finished.
+ * A task that already completed during prepare is not reused.
+ *
+ * @param {any} globalObj
+ * @param {string} text
+ * @param {string} [voiceId]
+ * @returns {Promise<{ task: any, player: any } | null>}
+ */
+export async function startLiveSpeechCue(globalObj, text, voiceId = CUE_VOICE_ID) {
+  const g = globalObj || globalThis;
+  if (typeof g.speechSynthesis?.synthesize !== 'function') return null;
+  if (typeof g.SpeechSynthesisUtterance !== 'function') return null;
+  if (typeof g.SpeechAudioPlayer !== 'function') return null;
+  const utterance = new g.SpeechSynthesisUtterance(String(text || ''));
+  try {
+    utterance.voice = voiceId;
+  } catch {
+    /* voice assignment is best-effort */
+  }
+  const started = g.speechSynthesis.synthesize(utterance, {
+    subtitles: 'word',
+    audio: { preferredFormat: 'mp3' },
+  });
+  const task = started && typeof started.then === 'function' ? await started : started;
+  if (!task) return null;
+  const player = new g.SpeechAudioPlayer(task, { trackMode: 'hidden' });
+  try {
+    if (player?.audioPlayer && typeof player.audioPlayer.volume === 'number') {
+      player.audioPlayer.volume = 1;
+    }
+  } catch {
+    /* volume assignment is best-effort */
+  }
+  player.play();
+  return { task, player };
+}
+
+/**
+ * True when synthesize() actually produced PCM rather than encoded audio.
+ * `preferredFormat: 'mp3'` is only a hint; `decodeAudioData` wants encoded bytes.
+ * @param {unknown} format
+ * @param {{ sampleFormat?: string, mimeType?: string } | null} [audioConfig]
+ */
+export function isPcmCueFormat(format, audioConfig = null) {
+  const tokens = [format, audioConfig?.sampleFormat, audioConfig?.mimeType]
+    .filter(Boolean)
+    .map((v) => String(v).toLowerCase());
+  return tokens.some(
+    (v) =>
+      v === 'pcm' ||
+      v === 'raw' ||
+      v.includes('pcm') ||
+      v.includes('l16') ||
+      v === 's16' ||
+      v === 's16le' ||
+      v.includes('float32') ||
+      v.includes('f32'),
+  );
+}
+
+/**
+ * Build an AudioBuffer from PCM cue bytes. Returns null if the context cannot.
+ * @param {any} ctx
+ * @param {Uint8Array} bytes
+ * @param {{ sampleRate?: number, channels?: number, sampleFormat?: string, format?: string } | null} [audioConfig]
+ */
+export function pcmBytesToAudioBuffer(ctx, bytes, audioConfig = null) {
+  if (!ctx || typeof ctx.createBuffer !== 'function' || !bytes?.byteLength) return null;
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const channels = audioConfig?.channels === 2 ? 2 : 1;
+  const sampleRate =
+    Number(audioConfig?.sampleRate) > 0 ? Number(audioConfig.sampleRate) : ctx.sampleRate || 16000;
+  const sampleFormat = String(audioConfig?.sampleFormat || audioConfig?.format || 's16').toLowerCase();
+  const floatSamples = sampleFormat.includes('f32') || sampleFormat.includes('float');
+  const bytesPerSample = floatSamples ? 4 : 2;
+  const frameCount = Math.floor(u8.byteLength / (bytesPerSample * channels));
+  if (!(frameCount > 0)) return null;
+  const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  try {
+    const buffer = ctx.createBuffer(channels, frameCount, sampleRate);
+    for (let ch = 0; ch < channels; ch++) {
+      const channel = new Float32Array(frameCount);
+      for (let i = 0; i < frameCount; i++) {
+        const offset = (i * channels + ch) * bytesPerSample;
+        channel[i] = floatSamples ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32768;
+      }
+      if (typeof buffer.copyToChannel === 'function') {
+        buffer.copyToChannel(channel, ch);
+      } else if (typeof buffer.getChannelData === 'function') {
+        buffer.getChannelData(ch).set(channel);
+      } else {
+        return null;
+      }
+    }
+    return buffer;
+  } catch {
+    return null;
+  }
 }
 
 function decodeAudioData(ctx, arrayBuffer) {
@@ -685,7 +872,7 @@ export class CueBank {
     this.path = 'none';
     this.ready = false;
     this.warning = null;
-    /** @type {Map<string, { bytes: Uint8Array, format: string, buffer: any, durationMs: number, task: any }>} */
+    /** @type {Map<string, { bytes: Uint8Array, format: string, audioConfig: any, buffer: any, durationMs: number, task: any }>} */
     this.clips = new Map();
     this._timeline = null;
     this._orch = null;
@@ -697,6 +884,7 @@ export class CueBank {
     this._closed = false;
     this.scheduled = [];
     this._preparePromise = null;
+    this._prepareTimer = null;
   }
 
   status() {
@@ -719,8 +907,52 @@ export class CueBank {
    */
   async prepare() {
     if (this._preparePromise) return this._preparePromise;
-    this._preparePromise = this._prepareInner();
+    this._preparePromise = this._prepareWithGuard();
     return this._preparePromise;
+  }
+
+  /**
+   * Session boot can stop waiting before prepare finishes. Log that, and keep
+   * the in-flight prepare running so a later tick can still speak.
+   */
+  notePrepareIncomplete(reason = 'session continued before cue prepare finished') {
+    if (this.ready) return this.status();
+    this.warning = `Cue preparation did not complete (${reason}). Swell and visuals continue.`;
+    console.warn(this.warning);
+    return this.status();
+  }
+
+  async _prepareWithGuard() {
+    const timeoutMs = CUE_PREPARE_TIMEOUT_MS;
+    let timedOut = false;
+    const timeout = new Promise((resolve) => {
+      this._prepareTimer = setTimeout(() => {
+        timedOut = true;
+        resolve('timeout');
+      }, timeoutMs);
+    });
+    try {
+      const winner = await Promise.race([
+        this._prepareInner().then(() => 'ok'),
+        timeout,
+      ]);
+      if (winner === 'timeout' || timedOut) {
+        if (!this.ready) {
+          this.notePrepareIncomplete(`prepare exceeded ${timeoutMs} ms`);
+          this.path = selectCuePlaybackPath(this.features, {
+            startWhenReliable: false,
+            hasCachedAudio: false,
+          });
+          this.ready = true;
+        }
+      }
+    } finally {
+      if (this._prepareTimer != null) {
+        clearTimeout(this._prepareTimer);
+        this._prepareTimer = null;
+      }
+    }
+    return this.status();
   }
 
   async _prepareInner() {
@@ -734,6 +966,7 @@ export class CueBank {
         this.clips.set(id, {
           bytes: hit.bytes,
           format: hit.format,
+          audioConfig: { format: hit.format },
           buffer: null,
           durationMs: estimateCueDurationMs(CUE_TEXTS[id]),
           task: null,
@@ -763,6 +996,7 @@ export class CueBank {
             this.clips.set(id, {
               bytes: rendered.bytes,
               format: rendered.format,
+              audioConfig: rendered.audioConfig || { format: rendered.format },
               buffer: null,
               durationMs: estimateCueDurationMs(CUE_TEXTS[id]),
               task: rendered.task,
@@ -772,6 +1006,7 @@ export class CueBank {
             this.clips.set(id, {
               bytes: new Uint8Array(0),
               format: rendered.format,
+              audioConfig: rendered.audioConfig || { format: rendered.format },
               buffer: null,
               durationMs: estimateCueDurationMs(CUE_TEXTS[id]),
               task: rendered.task,
@@ -791,18 +1026,27 @@ export class CueBank {
         const clip = this.clips.get(id);
         if (!clip?.bytes?.byteLength) continue;
         try {
-          const copy = clip.bytes.buffer.slice(
-            clip.bytes.byteOffset,
-            clip.bytes.byteOffset + clip.bytes.byteLength,
-          );
-          const buffer = await decodeAudioData(ctx, copy);
-          clip.buffer = buffer;
-          if (buffer?.duration) clip.durationMs = buffer.duration * 1000;
+          let buffer = null;
+          if (isPcmCueFormat(clip.format, clip.audioConfig)) {
+            buffer = pcmBytesToAudioBuffer(ctx, clip.bytes, {
+              ...(clip.audioConfig || {}),
+              format: clip.format,
+            });
+          }
+          if (!buffer && typeof ctx.decodeAudioData === 'function') {
+            const copy = clip.bytes.buffer.slice(
+              clip.bytes.byteOffset,
+              clip.bytes.byteOffset + clip.bytes.byteLength,
+            );
+            buffer = await decodeAudioData(ctx, copy);
+          }
+          clip.buffer = isPlayableCueBuffer(buffer) ? buffer : null;
+          if (clip.buffer?.duration) clip.durationMs = clip.buffer.duration * 1000;
         } catch {
           clip.buffer = null;
         }
       }
-      const decoded = ALL_CUE_IDS.every((id) => this.clips.get(id)?.buffer);
+      const decoded = ALL_CUE_IDS.every((id) => isPlayableCueBuffer(this.clips.get(id)?.buffer));
       if (!decoded) {
         this.path = selectCuePlaybackPath(this.features, {
           startWhenReliable: false,
@@ -896,7 +1140,12 @@ export class CueBank {
     this.scheduled.push({ ...ev, path: this.path, durationMs });
 
     if (this.path === 'webaudio') {
-      this._playWebAudio(ev, clip);
+      if (isPlayableCueBuffer(clip?.buffer)) {
+        this._playWebAudio(ev, clip);
+        return;
+      }
+      // A missing decoded buffer used to skip the cue with no fallback.
+      this._playSpeechPlayer(ev, clip, nowMs);
       return;
     }
     if (this.path === 'speech-player') {
@@ -932,18 +1181,27 @@ export class CueBank {
 
   async _startSpeechPlayer(ev, clip) {
     if (this._closed) return;
-    const g = this._global;
     try {
-      let task = clip?.task;
-      if (!task && this.features.synthesize) {
-        const rendered = await synthesizeCueBytes(g, ev.text, CUE_VOICE_ID);
-        task = rendered?.task || null;
-        if (clip && rendered) clip.task = task;
+      // Prepare waits for synthesize() to finish so bytes can be cached.
+      // SpeechAudioPlayer must consume a live task: attach and play before
+      // finished, matching the AIUI sample. Do not replay the prepare task.
+      const live = await startLiveSpeechCue(this._global, ev.text, CUE_VOICE_ID);
+      if (this._closed) {
+        try {
+          live?.player?.stop?.();
+        } catch {
+          /* ignore */
+        }
+        try {
+          live?.player?.destroy?.();
+        } catch {
+          /* ignore */
+        }
+        return;
       }
-      if (!task || typeof g.SpeechAudioPlayer !== 'function') return;
-      const player = new g.SpeechAudioPlayer(task, { trackMode: 'hidden' });
-      this._players.push(player);
-      player.play();
+      if (!live?.player) return;
+      if (clip) clip.task = live.task;
+      this._players.push(live.player);
     } catch (err) {
       this.warning = `SpeechAudioPlayer fallback failed (${String(err?.message || err)}).`;
     }
