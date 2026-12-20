@@ -80,7 +80,9 @@ describe('hardware-debug diagnostics', () => {
     assert.equal(cycleSessionCtrlFocus('voice'), 'swell');
     assert.equal(cycleSessionCtrlFocus('swell'), 'music');
     assert.equal(cycleSessionCtrlFocus('music'), 'eyes');
-    assert.equal(cycleSessionCtrlFocus('eyes'), '');
+    assert.equal(cycleSessionCtrlFocus('eyes'), 'graphs');
+    assert.equal(cycleSessionCtrlFocus('graphs'), 'focus');
+    assert.equal(cycleSessionCtrlFocus('focus'), '');
   });
 
   it('formats session debug counters', () => {
