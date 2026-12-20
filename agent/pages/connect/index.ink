@@ -749,7 +749,7 @@ export default {
       selectedProtocolCycleS: proto.cycleS,
       roundsEstimate: formatEstimate(rounds, proto.cycleS),
       roundsBoundary: '',
-      selectHint: 'Swipe to adjust \u00B7 Click for music \u00B7 Double-click back',
+      selectHint: 'Swipe to adjust \u00B7 Double-click back',
       heading: 'Rounds',
       subheading: proto.id + ' \u00B7 ' + proto.cycleS + 's per round'
     });
@@ -774,7 +774,7 @@ export default {
     this.setData({
       selectPhase: 'rounds',
       roundsBoundary: '',
-      selectHint: 'Swipe to adjust \u00B7 Click for music \u00B7 Double-click back',
+      selectHint: 'Swipe to adjust \u00B7 Double-click back',
       heading: 'Rounds',
       subheading: proto.id + ' \u00B7 ' + proto.cycleS + 's per round'
     });
