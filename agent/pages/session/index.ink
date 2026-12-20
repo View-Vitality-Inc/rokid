@@ -111,6 +111,8 @@ export default {
     statusLabel: 'connecting',
     showDemo: false,
     showGraphs: true,
+    graphsOn: true,
+    graphsChip: 'GRAPHS',
     devOverlay: false,
     devText: '',
     voiceOn: true,
@@ -138,6 +140,7 @@ export default {
     this._musicChoice = queryMusic || storedMusic;
     if (queryMusic) saveSessionMusicChoice(queryMusic, this._storage);
     this._voiceOn = prefs.voiceOn;
+    this._graphsOn = true;
     this._volumes = saveVolumes(prefs.volumes, this._storage);
     this._lastMusicBed = prefs.lastMusicBed;
     this._syncReadout = createSyncReadout();
@@ -667,7 +670,7 @@ export default {
       countdownText: countdown,
       showSkip: phase === 'BASELINE' && !eyesClosed,
       showCanvas: showCanvas,
-      showGraphs: showCanvas && !this.data.showError && !eyesClosed,
+      showGraphs: showCanvas && !this.data.showError && !eyesClosed && this._graphsOn !== false,
       showHud: !eyesClosed,
       eyesGlyph: eyesGlyph,
       showError: false,
@@ -748,6 +751,15 @@ export default {
       this.retry();
       return;
     }
+    // Eyes-closed: one temple tap restores the regular session HUD.
+    // Voice "stop" still ends the session immediately.
+    if (this.data.eyesClosed) {
+      const now = Date.now();
+      if (this._lastEnterAt && now - this._lastEnterAt < ENTER_DEBOUNCE_MS) return;
+      this._lastEnterAt = now;
+      this.setEyesClosed(false);
+      return;
+    }
     if (this.data.sessionPhase === 'COOLDOWN' || this.data.sessionPhase === 'SUMMARY') {
       return;
     }
@@ -810,12 +822,15 @@ export default {
       stopArmed: false,
       stopHint: '',
       showGraphs: true,
+      graphsOn: true,
+      graphsChip: 'GRAPHS',
       statusGlyph: '\u25CB',
       statusLabel: 'connecting',
       eyesClosed: false,
       showHud: true,
       eyesGlyph: '\u25CB'
     });
+    this._graphsOn = true;
     this._graphs?.clear();
     this._bootAudio();
     this._initSource(mode, scenario, null);
@@ -903,7 +918,17 @@ export default {
 
   setEyesClosed(on) {
     const next = Boolean(on);
-    this.setData({ eyesClosed: next, showHud: !next, ctrlFocus: next ? '' : this.data.ctrlFocus });
+    const showGraphs =
+      !next &&
+      this._graphsOn !== false &&
+      this.data.showCanvas &&
+      !this.data.showError;
+    this.setData({
+      eyesClosed: next,
+      showHud: !next,
+      ctrlFocus: next ? '' : this.data.ctrlFocus,
+      showGraphs: showGraphs
+    });
     if (next) {
       this._stopRaf();
       if (this._orch && (this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN')) {
@@ -913,8 +938,12 @@ export default {
       }
     } else if (this.data.sessionPhase === 'PACED' || this.data.sessionPhase === 'COOLDOWN') {
       this._startRaf();
+      if (showGraphs) this._paintGraphs();
     } else if (this.data.sessionPhase === 'BASELINE') {
       this._drawStaticRing();
+      if (showGraphs) this._paintGraphs();
+    } else if (showGraphs) {
+      this._paintGraphs();
     }
     this._confirmTick();
   },
@@ -924,10 +953,28 @@ export default {
     this.setEyesClosed(!this.data.eyesClosed);
   },
 
+  toggleGraphs() {
+    this._kickSpeech();
+    const next = this._graphsOn === false;
+    this._graphsOn = next;
+    this.setData({
+      graphsOn: next,
+      graphsChip: next ? 'GRAPHS' : 'GRAPHS OFF',
+      showGraphs:
+        next &&
+        this.data.showCanvas &&
+        !this.data.showError &&
+        !this.data.eyesClosed
+    });
+    if (next) this._paintGraphs();
+    this._confirmTick();
+  },
+
   _activateCtrlFocus() {
     if (this.data.ctrlFocus === 'voice') this.toggleVoice();
     else if (this.data.ctrlFocus === 'music') this.toggleMusic();
     else if (this.data.ctrlFocus === 'eyes') this.toggleEyesClosed();
+    else if (this.data.ctrlFocus === 'graphs') this.toggleGraphs();
   },
 
   exitEyesClosed() {
@@ -1136,7 +1183,7 @@ export default {
     <text class="timing">{{timingText}}</text>
   </view>
 
-  <!-- Session controls: tap fallbacks for voice / music / eyes-closed -->
+  <!-- Session controls: tap fallbacks for voice / music / eyes-closed / graphs -->
   <view class="ctrl-row" ink:if="{{showHud}}">
     <view class="ctrl-chip {{ctrlFocus === 'voice' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleVoice">
       <text class="ctrl-chip-text">{{voiceChip}}</text>
@@ -1146,6 +1193,9 @@ export default {
     </view>
     <view class="ctrl-chip {{ctrlFocus === 'eyes' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleEyesClosed">
       <text class="ctrl-chip-text">EYES</text>
+    </view>
+    <view class="ctrl-chip {{ctrlFocus === 'graphs' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleGraphs">
+      <text class="ctrl-chip-text">{{graphsChip}}</text>
     </view>
   </view>
 
@@ -1376,8 +1426,8 @@ export default {
   justify-content: center;
 }
 .ctrl-chip {
-  margin: 0 4px;
-  padding: 0 8px;
+  margin: 0 3px;
+  padding: 0 6px;
   height: 18px;
   border: 1px solid rgba(64,255,94,0.48);
   border-radius: 4px;

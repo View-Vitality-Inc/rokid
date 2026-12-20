@@ -22,4 +22,29 @@ describe('session temple swipe', () => {
     assert.match(sessionInk, /showHud: !next/);
     assert.match(sessionInk, /glyphForBreathPhase/);
   });
+
+  it('exits eyes-closed on a single temple tap and restores the session HUD', () => {
+    const enter = sessionInk.slice(
+      sessionInk.indexOf('_handleEnter()'),
+      sessionInk.indexOf('_clearStopConfirm()'),
+    );
+    assert.match(enter, /if \(this\.data\.eyesClosed\)/);
+    assert.match(enter, /this\.setEyesClosed\(false\)/);
+    assert.match(enter, /ENTER_DEBOUNCE_MS/);
+    const eyesBlock = enter.slice(enter.indexOf('if (this.data.eyesClosed)'));
+    assert.ok(
+      eyesBlock.indexOf('this.setEyesClosed(false)') < eyesBlock.indexOf('if (this.data.stopArmed)'),
+    );
+    assert.match(sessionInk, /bindtap="exitEyesClosed"/);
+  });
+
+  it('adds a graphs chip to the session swipe cycle and toggle path', () => {
+    assert.match(sessionInk, /bindtap="toggleGraphs"/);
+    assert.match(sessionInk, /\{\{graphsChip\}\}/);
+    assert.match(sessionInk, /ctrlFocus === 'graphs'/);
+    assert.match(sessionInk, /this\.data\.ctrlFocus === 'graphs'/);
+    assert.match(sessionInk, /toggleGraphs\(\)/);
+    assert.match(sessionInk, /this\._graphsOn !== false/);
+    assert.match(sessionInk, /graphsChip: next \? 'GRAPHS' : 'GRAPHS OFF'/);
+  });
 });
