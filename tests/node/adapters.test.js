@@ -216,4 +216,37 @@ describe('createTtsAdapter settlement', () => {
       globalThis.SpeechSynthesisUtterance = prevUtt;
     }
   });
+
+  it('cancel settles an in-flight speak immediately', async () => {
+    const prevSynth = globalThis.speechSynthesis;
+    const prevUtt = globalThis.SpeechSynthesisUtterance;
+    let cancelled = 0;
+    try {
+      globalThis.SpeechSynthesisUtterance = class {
+        constructor(text) {
+          this.text = text;
+          this.onend = null;
+          this.onerror = null;
+        }
+      };
+      globalThis.speechSynthesis = {
+        speaking: true,
+        pending: false,
+        speak() {},
+        cancel() {
+          cancelled += 1;
+        },
+      };
+      const tts = createTtsAdapter();
+      const pending = tts.speak('Spoken session summary that should be cut off.');
+      tts.cancel();
+      const result = await pending;
+      assert.equal(cancelled, 1);
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'cancelled');
+    } finally {
+      globalThis.speechSynthesis = prevSynth;
+      globalThis.SpeechSynthesisUtterance = prevUtt;
+    }
+  });
 });

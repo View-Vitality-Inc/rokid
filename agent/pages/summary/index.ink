@@ -88,10 +88,17 @@ export default {
     this._ttsPending = false;
     this._tts = null;
     var self = this;
+    this._ttsGen = 0;
     this._speech = createSpeechAdapter({
       onCommand: function (cmd) {
         if (cmd === 'exit') {
+          self._stopSummarySpeech();
           exitAgent({ speech: self._speech });
+          return;
+        }
+        if (cmd === 'stop') {
+          // Voice "stop" kills the spoken summary and stays on this screen.
+          self._stopSummarySpeech();
           return;
         }
         if (cmd === 'again') {
@@ -102,7 +109,6 @@ export default {
         }
       }
     });
-    // Defer ASR until after TTS so the mic does not fight the spoken summary.
 
     var app = getApp();
     var summary = (app && app.globalData && app.globalData.lastSummary) || {
@@ -152,13 +158,16 @@ export default {
   },
 
   /**
-   * Speak the wellness recap, then arm ASR for Again / Home.
-   * Label uses boolean `ttsSpeaking` (not a sticky string) and is cleared in
-   * finally so AIUI stacks that skip utterance onend still hide the label.
+   * Speak the wellness recap and listen for stop / again / home while it plays.
+   * Label uses boolean `ttsSpeaking` (not a sticky string) and is cleared when
+   * speak() settles or when playback is cancelled.
    */
   _speakSessionSummary(summary) {
     var self = this;
+    var gen = (this._ttsGen || 0) + 1;
+    this._ttsGen = gen;
     var finish = function () {
+      if (self._ttsGen !== gen) return;
       self._ttsPending = false;
       self.setData({ ttsSpeaking: false });
       self._tts = null;
@@ -171,7 +180,8 @@ export default {
       if (tts.available()) {
         this._ttsPending = true;
         this.setData({ ttsSpeaking: true });
-        // finally: clear as soon as speak() settles (onend, poll, or timeout).
+        // ASR must be live during TTS so voice "stop" can cancel playback.
+        this._kickSpeech();
         Promise.resolve(tts.speak(speech)).then(finish, finish);
       } else {
         this.setData({ ttsSpeaking: false });
@@ -183,25 +193,31 @@ export default {
     }
   },
 
+  /** Cancel spoken summary playback immediately. Safe if nothing is speaking. */
+  _stopSummarySpeech() {
+    this._ttsGen = (this._ttsGen || 0) + 1;
+    this._ttsPending = false;
+    try {
+      this._tts?.cancel?.();
+    } catch (e) {
+      /* ignore */
+    }
+    this._tts = null;
+    this.setData({ ttsSpeaking: false });
+  },
+
   onShow() {
     this._armedAt = Date.now();
-    // Avoid kicking ASR while the session summary is still speaking.
-    if (!this._ttsPending) {
-      this._kickSpeech();
-    }
+    this._kickSpeech();
   },
 
   onHide() {
-    this._tts?.cancel?.();
-    this._ttsPending = false;
-    this.setData({ ttsSpeaking: false });
+    this._stopSummarySpeech();
     this._speech?.stop?.();
   },
 
   onUnload() {
-    this._tts?.cancel?.();
-    this._ttsPending = false;
-    this.setData({ ttsSpeaking: false });
+    this._stopSummarySpeech();
     this._speech?.stop?.();
   },
 
@@ -256,6 +272,7 @@ export default {
   },
 
   again() {
+    this._stopSummarySpeech();
     this._speech?.stop?.();
     wx.redirectTo({ url: '/pages/connect/index' });
   },
@@ -271,6 +288,7 @@ export default {
    */
   goHome() {
     this.setData({ selectedIdx: 1 });
+    this._stopSummarySpeech();
     this._speech?.stop?.();
     var url = '/pages/home/index';
     if (typeof wx.reLaunch === 'function') {
