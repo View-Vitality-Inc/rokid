@@ -1202,49 +1202,6 @@ export class CueBank {
     }
   }
 
-  /**
-   * Record observed cue starts for the dev overlay. Analyser onset when
-   * present; otherwise the audio clock crossing `when`, or SpeechAudioPlayer
-   * play() time. These are software observations, not a glasses measurement.
-   */
-  observeStarts() {
-    if (!this._clockNow) return;
-    const nowMs = this._clockNow();
-    const engine = this.engine;
-    const ctx = engine?.ctx;
-    const rms = engine?.readVoiceRms?.();
-    const remain = [];
-    for (const item of this._pendingStarts) {
-      if (item.recorded) continue;
-      let actual = null;
-      let method = '';
-      if (item.path === 'webaudio' && ctx && Number.isFinite(item.when)) {
-        if (rms != null && rms > 0.012 && ctx.currentTime + 0.02 >= item.when) {
-          actual = nowMs;
-          method = 'onset';
-        } else if (rms == null && ctx.currentTime >= item.when) {
-          actual =
-            typeof engine.clockMsForAudioTime === 'function'
-              ? engine.clockMsForAudioTime(item.when)
-              : nowMs;
-          method = 'audio-clock';
-        }
-      } else if (item.path === 'speech-player' && item.playCalledAt != null) {
-        actual = item.playCalledAt;
-        method = 'play-call';
-      }
-      if (actual != null) {
-        item.recorded = true;
-        this._sync?.noteActualStart?.(item.key, actual, method);
-      } else if (nowMs < item.playAtMs + 2500) {
-        remain.push(item);
-      } else {
-        this._sync?.dropPending?.(item.key);
-      }
-    }
-    this._pendingStarts = remain;
-  }
-
   _playSpeechPlayer(ev, clip, nowMs) {
     const latency = getSpeechPlayerStartLatencyMs();
     const delay = Math.max(0, ev.playAtMs - nowMs - latency);
@@ -1299,6 +1256,49 @@ export class CueBank {
     } catch (err) {
       this.warning = `SpeechAudioPlayer fallback failed (${String(err?.message || err)}).`;
     }
+  }
+
+  /**
+   * Record observed cue starts for the dev overlay. Analyser onset when
+   * present; otherwise the audio clock crossing `when`, or SpeechAudioPlayer
+   * play() time. These are software observations, not a glasses measurement.
+   */
+  observeStarts() {
+    if (!this._clockNow) return;
+    const nowMs = this._clockNow();
+    const engine = this.engine;
+    const ctx = engine?.ctx;
+    const rms = engine?.readVoiceRms?.();
+    const remain = [];
+    for (const item of this._pendingStarts) {
+      if (item.recorded) continue;
+      let actual = null;
+      let method = '';
+      if (item.path === 'webaudio' && ctx && Number.isFinite(item.when)) {
+        if (rms != null && rms > 0.012 && ctx.currentTime + 0.02 >= item.when) {
+          actual = nowMs;
+          method = 'onset';
+        } else if (rms == null && ctx.currentTime >= item.when) {
+          actual =
+            typeof engine.clockMsForAudioTime === 'function'
+              ? engine.clockMsForAudioTime(item.when)
+              : nowMs;
+          method = 'audio-clock';
+        }
+      } else if (item.path === 'speech-player' && item.playCalledAt != null) {
+        actual = item.playCalledAt;
+        method = 'play-call';
+      }
+      if (actual != null) {
+        item.recorded = true;
+        this._sync?.noteActualStart?.(item.key, actual, method);
+      } else if (nowMs < item.playAtMs + 2500) {
+        remain.push(item);
+      } else {
+        this._sync?.dropPending?.(item.key);
+      }
+    }
+    this._pendingStarts = remain;
   }
 
   _cancelFuture(nowMs) {
