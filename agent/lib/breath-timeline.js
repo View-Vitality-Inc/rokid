@@ -117,6 +117,18 @@ export function labelForBreathPhase(phase) {
 }
 
 /**
+ * Box HUD phase length as a whole-second string. Timeline subtraction on a
+ * float session clock can yield 3.999999999999999 for a 4 s phase.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function formatBoxPhaseSeconds(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '0';
+  return String(Math.round(n));
+}
+
+/**
  * @typedef {{
  *   phase: string,
  *   start: number,
@@ -264,7 +276,9 @@ export class BreathTimeline {
     const segs = this.segments.filter((s) => s.cycleIndex === state.cycleIndex);
     const dur = (phase) => {
       const seg = segs.find((s) => s.phase === phase);
-      return seg ? (seg.end - seg.start) / 1000 : 0;
+      // Round to the nearest millisecond so a 4000 ms box phase stays 4, not
+      // 3.999999999999999 from float clock subtraction.
+      return seg ? Math.round(seg.end - seg.start) / 1000 : 0;
     };
     return {
       inhaleS: dur(BreathPhase.INHALE),
