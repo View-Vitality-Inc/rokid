@@ -87,6 +87,54 @@ export function musicChoiceMeta(id) {
 }
 
 /**
+ * Index of a catalog choice in MUSIC_CHOICES.
+ * @param {string | null | undefined} id
+ * @returns {number}
+ */
+export function musicChoiceIndex(id) {
+  const key = normalizeMusicChoice(id);
+  const i = MUSIC_CHOICES.findIndex((c) => c.id === key);
+  return i >= 0 ? i : MUSIC_CHOICES.length - 1;
+}
+
+/**
+ * Move temple-swipe focus among the four catalog buttons. Wraps at both ends.
+ * @param {number} idx
+ * @param {number} delta
+ * @returns {number}
+ */
+export function moveMusicFocus(idx, delta) {
+  const n = MUSIC_CHOICES.length;
+  var cur = Number(idx);
+  if (!Number.isFinite(cur)) cur = 0;
+  cur = Math.round(cur);
+  cur = ((cur % n) + n) % n;
+  var step = Number(delta);
+  if (!Number.isFinite(step) || step === 0) return cur;
+  var next = cur + Math.round(step);
+  return ((next % n) + n) % n;
+}
+
+/**
+ * Bare catalog words for the dedicated music screen.
+ * Prefixed phrases stay on matchMusicVoice so protocol / rounds / session
+ * keep their existing "music ocean" / "music off" commands.
+ * @param {string} transcript
+ * @returns {string | null} `music-screen:<id>` or null
+ */
+export function matchMusicScreenVoice(transcript) {
+  const t = String(transcript || '')
+    .toLowerCase()
+    .trim();
+  if (!t) return null;
+  if (/\bocean\b/.test(t)) return 'music-screen:' + MusicChoice.OCEAN;
+  if (/\brain\b/.test(t)) return 'music-screen:' + MusicChoice.RAIN;
+  if (/\bpiano\b/.test(t)) return 'music-screen:' + MusicChoice.PIANO;
+  if (/\bnone\b/.test(t)) return 'music-screen:' + MusicChoice.NONE;
+  return null;
+}
+
+/**
  * Match spoken catalog phrases. More specific than a bare "music".
  * @param {string} transcript
  * @returns {string | null} `music:<id>` or null

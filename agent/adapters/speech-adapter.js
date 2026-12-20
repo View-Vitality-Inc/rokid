@@ -25,11 +25,12 @@
  *   slower | too fast → slower
  *   faster | too slow → faster
  *   music ocean | music rain | music piano | music off → music:<id>
+ *   ocean | rain | piano | none → music-screen:<id>  (music screen only)
  *   voice off | voice on → voice:off | voice:on
  *   eyes closed → eyes:closed
  */
 
-import { matchMusicVoice } from '../lib/music-catalog.js';
+import { matchMusicScreenVoice, matchMusicVoice } from '../lib/music-catalog.js';
 
 /** Spoken / digit forms for rounds voice set (MIN_ROUNDS..MAX_ROUNDS = 1..9). */
 const ROUNDS_WORD_TO_N = {
@@ -71,6 +72,8 @@ export function matchVoiceCommand(transcript) {
   if (/\bexit\b/.test(t)) return 'exit';
   const musicCmd = matchMusicVoice(t);
   if (musicCmd) return musicCmd;
+  const musicScreenCmd = matchMusicScreenVoice(t);
+  if (musicScreenCmd) return musicScreenCmd;
   if (/\bvoice\s+off\b/.test(t) || /\bmute\s+voice\b/.test(t)) return 'voice:off';
   if (/\bvoice\s+on\b/.test(t)) return 'voice:on';
   if (/\beyes[\s-]*closed\b/.test(t) || /\bclose\s+(your\s+)?eyes\b/.test(t)) {
