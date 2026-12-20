@@ -14,6 +14,7 @@ import {
   MusicChoice,
   loadMusicChoice,
   matchMusicVoice,
+  musicChoiceMeta,
   normalizeMusicChoice,
   planMusicEnvelope,
   saveMusicChoice,
@@ -181,6 +182,9 @@ function makeEngine(overrides = {}) {
 describe('music catalog choice', () => {
   it('normalizes the four catalog ids and defaults to none', () => {
     assert.equal(normalizeMusicChoice('ocean'), MusicChoice.OCEAN);
+    assert.equal(normalizeMusicChoice('drone'), MusicChoice.OCEAN);
+    assert.equal(musicChoiceMeta('ocean').label, 'Drone');
+    assert.equal(musicChoiceMeta('ocean').shortLabel, 'DRONE');
     assert.equal(normalizeMusicChoice('RAIN'), MusicChoice.RAIN);
     assert.equal(normalizeMusicChoice('piano'), MusicChoice.PIANO);
     assert.equal(normalizeMusicChoice('off'), MusicChoice.NONE);
@@ -200,10 +204,12 @@ describe('music catalog choice', () => {
 
 describe('music voice phrases', () => {
   it('matches the four spoken catalog commands', () => {
+    assert.equal(matchMusicVoice('music drone'), 'music:ocean');
     assert.equal(matchMusicVoice('music ocean'), 'music:ocean');
     assert.equal(matchMusicVoice('please music rain'), 'music:rain');
     assert.equal(matchMusicVoice('Music Piano'), 'music:piano');
     assert.equal(matchMusicVoice('music off'), 'music:none');
+    assert.equal(matchVoiceCommand('music drone'), 'music:ocean');
     assert.equal(matchVoiceCommand('music ocean'), 'music:ocean');
     assert.equal(matchVoiceCommand('music rain'), 'music:rain');
     assert.equal(matchVoiceCommand('music piano'), 'music:piano');

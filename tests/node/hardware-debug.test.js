@@ -77,7 +77,8 @@ describe('hardware-debug diagnostics', () => {
 
   it('cycles session chip focus and returns to none for stop', () => {
     assert.equal(cycleSessionCtrlFocus(''), 'voice');
-    assert.equal(cycleSessionCtrlFocus('voice'), 'music');
+    assert.equal(cycleSessionCtrlFocus('voice'), 'swell');
+    assert.equal(cycleSessionCtrlFocus('swell'), 'music');
     assert.equal(cycleSessionCtrlFocus('music'), 'eyes');
     assert.equal(cycleSessionCtrlFocus('eyes'), 'graphs');
     assert.equal(cycleSessionCtrlFocus('graphs'), 'focus');

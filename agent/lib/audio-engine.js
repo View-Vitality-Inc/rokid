@@ -569,6 +569,7 @@ export class AudioEngine {
     this._phaseStartedAt = null;
     this._cooldownMs = null;
     this._voiceOn = opts.voiceOn !== false;
+    this._swellEnabled = opts.swellOn !== false;
     this._volumes = {
       swell: clampBusVolume(opts.volumes?.swell ?? 1),
       voice: clampBusVolume(opts.volumes?.voice ?? 1),
@@ -605,6 +606,7 @@ export class AudioEngine {
       features: this.features,
       clockHint: this.getRunningContext() ? 'audio' : 'performance',
       swellOn: this._swellOn,
+      swellEnabled: this._swellEnabled,
       toneOn: this._toneOn,
       musicChoice: this._musicChoice,
       musicPlaying: this._musicPlaying,
@@ -627,6 +629,21 @@ export class AudioEngine {
 
   getVoiceEnabled() {
     return this._voiceOn;
+  }
+
+  /**
+   * Mute or restore the breath swell bus. Does not change voice or music.
+   * The envelope can keep running; the bus gain stays at 0 while muted.
+   * @param {boolean} on
+   */
+  setSwellEnabled(on) {
+    this._swellEnabled = Boolean(on);
+    this._applyBusVolumes();
+    return this._swellEnabled;
+  }
+
+  getSwellEnabled() {
+    return this._swellEnabled;
   }
 
   /**
@@ -657,7 +674,9 @@ export class AudioEngine {
   _applyBusVolumes() {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    if (this.swellBus?.gain) paramSet(this.swellBus.gain, this._volumes.swell, now);
+    if (this.swellBus?.gain) {
+      paramSet(this.swellBus.gain, this._swellEnabled ? this._volumes.swell : 0, now);
+    }
     this._applyVoiceGain();
   }
 
@@ -823,7 +842,7 @@ export class AudioEngine {
   _buildGraph() {
     const ctx = this.ctx;
     this.master = makeGain(ctx, 0.9);
-    this.swellBus = makeGain(ctx, this._volumes.swell);
+    this.swellBus = makeGain(ctx, this._swellEnabled ? this._volumes.swell : 0);
     this.voiceBus = makeGain(ctx, this._voiceOn ? this._volumes.voice : 0);
     this.musicBus = makeGain(ctx, 0);
     this.swellBus.connect(this.master);
@@ -1069,7 +1088,7 @@ export class AudioEngine {
   _ensureOceanPlaying() {
     if (!this.ctx || this._oceanNodes.length || this._closed) return;
     if (typeof this.ctx.createOscillator !== 'function') {
-      this._musicWarning = 'Oscillator missing; Ocean Drift cannot generate.';
+      this._musicWarning = 'Oscillator missing; Drone cannot generate.';
       return;
     }
     const ctx = this.ctx;

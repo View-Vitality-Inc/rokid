@@ -1,5 +1,5 @@
 /**
- * Session preferences for Breath Coach: voice on/off, music choice, volumes.
+ * Session preferences for Breath Coach: voice on/off, swell on/off, music choice, volumes.
  * Stored in local storage. Wellness and guided breathing only.
  */
 
@@ -12,10 +12,12 @@ import {
 } from './music-catalog.js';
 
 export const VOICE_STORAGE_KEY = 'breath-coach.voiceOn';
+export const SWELL_STORAGE_KEY = 'breath-coach.swellOn';
 export const VOLUMES_STORAGE_KEY = 'breath-coach.volumes';
 export const LAST_MUSIC_BED_KEY = 'breath-coach.musicLastBed';
 
 export const DEFAULT_VOICE_ON = true;
+export const DEFAULT_SWELL_ON = true;
 
 /** Bus multipliers. Music 1 keeps the catalog level; 0 silences that bus. */
 export const DEFAULT_VOLUMES = Object.freeze({
@@ -70,6 +72,18 @@ export function normalizeVoiceOn(raw) {
   return DEFAULT_VOICE_ON;
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {boolean}
+ */
+export function normalizeSwellOn(raw) {
+  if (raw == null || raw === '') return DEFAULT_SWELL_ON;
+  const t = String(raw).toLowerCase().trim();
+  if (t === '0' || t === 'false' || t === 'off' || t === 'no') return false;
+  if (t === '1' || t === 'true' || t === 'on' || t === 'yes') return true;
+  return DEFAULT_SWELL_ON;
+}
+
 function storeOf(storage) {
   return storage || createStorageAdapter();
 }
@@ -80,10 +94,12 @@ function storeOf(storage) {
 export function loadSessionPrefs(storage) {
   const store = storeOf(storage);
   let voiceRaw = null;
+  let swellRaw = null;
   let volumesRaw = null;
   let lastBedRaw = null;
   try {
     voiceRaw = store.getItem(VOICE_STORAGE_KEY);
+    swellRaw = store.getItem(SWELL_STORAGE_KEY);
     volumesRaw = store.getItem(VOLUMES_STORAGE_KEY);
     lastBedRaw = store.getItem(LAST_MUSIC_BED_KEY);
   } catch {
@@ -93,6 +109,7 @@ export function loadSessionPrefs(storage) {
   const lastMusicBed = normalizeMusicChoice(lastBedRaw);
   return {
     voiceOn: normalizeVoiceOn(voiceRaw),
+    swellOn: normalizeSwellOn(swellRaw),
     musicChoice,
     lastMusicBed: lastMusicBed === 'none' ? 'ocean' : lastMusicBed,
     volumes: normalizeVolumes(volumesRaw),
@@ -112,6 +129,21 @@ export function saveVoiceOn(on, storage) {
     /* ignore */
   }
   return voiceOn;
+}
+
+/**
+ * @param {boolean} on
+ * @param {{ setItem(key: string, value: string): void }} [storage]
+ * @returns {boolean}
+ */
+export function saveSwellOn(on, storage) {
+  const swellOn = Boolean(on);
+  try {
+    storeOf(storage).setItem(SWELL_STORAGE_KEY, swellOn ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+  return swellOn;
 }
 
 /**
@@ -157,6 +189,9 @@ export function ensureSessionPrefs(storage) {
   try {
     if (store.getItem(VOICE_STORAGE_KEY) == null) {
       saveVoiceOn(prefs.voiceOn, store);
+    }
+    if (store.getItem(SWELL_STORAGE_KEY) == null) {
+      saveSwellOn(prefs.swellOn, store);
     }
     if (store.getItem(VOLUMES_STORAGE_KEY) == null) {
       saveVolumes(prefs.volumes, store);

@@ -14,6 +14,11 @@ describe('session temple swipe', () => {
     assert.match(sessionInk, /if \(delta < 0\) \{\s*this\.toggleDevOverlay\(\);/);
     assert.match(sessionInk, /ctrl-chip-focus/);
     assert.match(sessionInk, /_activateCtrlFocus/);
+    assert.match(
+      sessionInk,
+      /toggleVoice[\s\S]*toggleSwell[\s\S]*toggleMusic[\s\S]*toggleEyesClosed/,
+    );
+    assert.match(sessionInk, /swellChip: this\._swellOn \? 'Swell On' : 'Swell Off'/);
     assert.doesNotMatch(sessionInk, /\/\/ Temple swipe toggles dev overlay/);
   });
 
@@ -45,7 +50,7 @@ describe('session temple swipe', () => {
     assert.match(sessionInk, /this\.data\.ctrlFocus === 'graphs'/);
     assert.match(sessionInk, /toggleGraphs\(\)/);
     assert.match(sessionInk, /this\._graphsOn !== false/);
-    assert.match(sessionInk, /graphsChip: next \? 'GRAPHS' : 'GRAPHS OFF'/);
+    assert.match(sessionInk, /graphsChip: next \? 'Graphs' : 'Graphs Off'/);
   });
 
   it('adds a focus chip and hides the session HUD in focus mode', () => {

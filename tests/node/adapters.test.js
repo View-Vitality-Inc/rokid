@@ -86,10 +86,12 @@ describe('matchVoiceCommand', () => {
     assert.equal(matchVoiceCommand('two rounds'), 'rounds:2');
     assert.equal(matchVoiceCommand('Five rounds please'), 'rounds:5');
     assert.equal(matchVoiceCommand('9 rounds'), 'rounds:9');
+    assert.equal(matchVoiceCommand('music drone'), 'music:ocean');
     assert.equal(matchVoiceCommand('music ocean'), 'music:ocean');
     assert.equal(matchVoiceCommand('music rain'), 'music:rain');
     assert.equal(matchVoiceCommand('music piano'), 'music:piano');
     assert.equal(matchVoiceCommand('music off'), 'music:none');
+    assert.equal(matchVoiceCommand('drone'), 'music-screen:ocean');
     assert.equal(matchVoiceCommand('ocean'), 'music-screen:ocean');
     assert.equal(matchVoiceCommand('rain'), 'music-screen:rain');
     assert.equal(matchVoiceCommand('piano'), 'music-screen:piano');
@@ -211,6 +213,39 @@ describe('createTtsAdapter settlement', () => {
       assert.equal(result.reason, 'estimate');
       // Must settle near estimate (~2.5s), not hang.
       assert.ok(elapsed >= 2000 && elapsed < 8000, `elapsed=${elapsed}`);
+    } finally {
+      globalThis.speechSynthesis = prevSynth;
+      globalThis.SpeechSynthesisUtterance = prevUtt;
+    }
+  });
+
+  it('cancel settles an in-flight speak immediately', async () => {
+    const prevSynth = globalThis.speechSynthesis;
+    const prevUtt = globalThis.SpeechSynthesisUtterance;
+    let cancelled = 0;
+    try {
+      globalThis.SpeechSynthesisUtterance = class {
+        constructor(text) {
+          this.text = text;
+          this.onend = null;
+          this.onerror = null;
+        }
+      };
+      globalThis.speechSynthesis = {
+        speaking: true,
+        pending: false,
+        speak() {},
+        cancel() {
+          cancelled += 1;
+        },
+      };
+      const tts = createTtsAdapter();
+      const pending = tts.speak('Spoken session summary that should be cut off.');
+      tts.cancel();
+      const result = await pending;
+      assert.equal(cancelled, 1);
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'cancelled');
     } finally {
       globalThis.speechSynthesis = prevSynth;
       globalThis.SpeechSynthesisUtterance = prevUtt;
