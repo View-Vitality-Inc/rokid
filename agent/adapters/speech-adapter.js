@@ -27,6 +27,7 @@
  *   music ocean | music rain | music piano | music off → music:<id>
  *   ocean | rain | piano | none → music-screen:<id>  (music screen only)
  *   voice off | voice on → voice:off | voice:on
+ *   swell off | swell on → swell:off | swell:on
  *   eyes closed → eyes:closed
  */
 
@@ -76,6 +77,8 @@ export function matchVoiceCommand(transcript) {
   if (musicScreenCmd) return musicScreenCmd;
   if (/\bvoice\s+off\b/.test(t) || /\bmute\s+voice\b/.test(t)) return 'voice:off';
   if (/\bvoice\s+on\b/.test(t)) return 'voice:on';
+  if (/\bswell\s+off\b/.test(t) || /\bmute\s+swell\b/.test(t)) return 'swell:off';
+  if (/\bswell\s+on\b/.test(t)) return 'swell:on';
   if (/\beyes[\s-]*closed\b/.test(t) || /\bclose\s+(your\s+)?eyes\b/.test(t)) {
     return 'eyes:closed';
   }

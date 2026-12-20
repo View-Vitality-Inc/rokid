@@ -43,6 +43,7 @@ import {
   glyphForBreathPhase,
   loadSessionPrefs,
   saveSessionMusicChoice,
+  saveSwellOn,
   saveVoiceOn,
   saveVolumes
 } from '../../lib/session-prefs.js';
@@ -115,6 +116,8 @@ export default {
     devText: '',
     voiceOn: true,
     voiceChip: 'Voice On',
+    swellOn: true,
+    swellChip: 'Swell On',
     musicChip: 'Music',
     eyesClosed: false,
     ctrlFocus: '',
@@ -138,12 +141,15 @@ export default {
     this._musicChoice = queryMusic || storedMusic;
     if (queryMusic) saveSessionMusicChoice(queryMusic, this._storage);
     this._voiceOn = prefs.voiceOn;
+    this._swellOn = prefs.swellOn;
     this._volumes = saveVolumes(prefs.volumes, this._storage);
     this._lastMusicBed = prefs.lastMusicBed;
     this._syncReadout = createSyncReadout();
     this.setData({
       voiceOn: this._voiceOn,
       voiceChip: this._voiceOn ? 'Voice On' : 'Voice Off',
+      swellOn: this._swellOn,
+      swellChip: this._swellOn ? 'Swell On' : 'Swell Off',
       musicChip: this._musicChoice === 'none' ? 'Music Off' : 'Music'
     });
     this._bootAudio();
@@ -249,6 +255,7 @@ export default {
     this._audioEngine = createAudioEngine({
       musicChoice: this._musicChoice || 'none',
       voiceOn: this._voiceOn !== false,
+      swellOn: this._swellOn !== false,
       volumes: this._volumes
     });
     this._cueBank = createCueBank({
@@ -265,6 +272,7 @@ export default {
 
   _applyAudioPrefs() {
     this._audioEngine?.setVoiceEnabled?.(this._voiceOn !== false);
+    this._audioEngine?.setSwellEnabled?.(this._swellOn !== false);
     this._audioEngine?.setBusVolumes?.(this._volumes || {});
     this._cueBank?.setVoiceEnabled?.(this._voiceOn !== false);
     this._cueBank?.attachSyncReadout?.(this._syncReadout);
@@ -852,6 +860,8 @@ export default {
     else if (cmd === 'faster') this.faster();
     else if (cmd === 'voice:off') this.setVoiceOn(false);
     else if (cmd === 'voice:on') this.setVoiceOn(true);
+    else if (cmd === 'swell:off') this.setSwellOn(false);
+    else if (cmd === 'swell:on') this.setSwellOn(true);
     else if (cmd === 'eyes:closed') this.setEyesClosed(true);
     else if (cmd && cmd.indexOf('music:') === 0) {
       this._applySessionMusic(cmd.slice('music:'.length), true);
@@ -878,6 +888,23 @@ export default {
   toggleVoice() {
     this._kickSpeech();
     this.setVoiceOn(!this._voiceOn);
+  },
+
+  setSwellOn(on) {
+    const next = Boolean(on);
+    this._swellOn = next;
+    saveSwellOn(next, this._storage);
+    this._applyAudioPrefs();
+    this.setData({
+      swellOn: next,
+      swellChip: next ? 'Swell On' : 'Swell Off'
+    });
+    this._confirmTick();
+  },
+
+  toggleSwell() {
+    this._kickSpeech();
+    this.setSwellOn(!this._swellOn);
   },
 
   _applySessionMusic(id, confirm) {
@@ -926,6 +953,7 @@ export default {
 
   _activateCtrlFocus() {
     if (this.data.ctrlFocus === 'voice') this.toggleVoice();
+    else if (this.data.ctrlFocus === 'swell') this.toggleSwell();
     else if (this.data.ctrlFocus === 'music') this.toggleMusic();
     else if (this.data.ctrlFocus === 'eyes') this.toggleEyesClosed();
   },
@@ -1136,10 +1164,13 @@ export default {
     <text class="timing">{{timingText}}</text>
   </view>
 
-  <!-- Session controls: tap fallbacks for voice / music / eyes-closed -->
+  <!-- Session controls: tap fallbacks for voice / swell / music / eyes-closed -->
   <view class="ctrl-row" ink:if="{{showHud}}">
     <view class="ctrl-chip {{ctrlFocus === 'voice' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleVoice">
       <text class="ctrl-chip-text">{{voiceChip}}</text>
+    </view>
+    <view class="ctrl-chip {{ctrlFocus === 'swell' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleSwell">
+      <text class="ctrl-chip-text">{{swellChip}}</text>
     </view>
     <view class="ctrl-chip {{ctrlFocus === 'music' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleMusic">
       <text class="ctrl-chip-text">{{musicChip}}</text>

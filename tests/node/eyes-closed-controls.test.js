@@ -5,12 +5,14 @@ import { createStorageAdapter } from '../../agent/adapters/storage-adapter.js';
 import { AudioEngine } from '../../agent/lib/audio-engine.js';
 import {
   LAST_MUSIC_BED_KEY,
+  SWELL_STORAGE_KEY,
   VOICE_STORAGE_KEY,
   VOLUMES_STORAGE_KEY,
   ensureSessionPrefs,
   glyphForBreathPhase,
   loadSessionPrefs,
   saveSessionMusicChoice,
+  saveSwellOn,
   saveVoiceOn,
   saveVolumes,
 } from '../../agent/lib/session-prefs.js';
@@ -173,6 +175,8 @@ describe('session voice phrases', () => {
   it('matches the Milestone E commands and keeps existing fallbacks', () => {
     assert.equal(matchVoiceCommand('voice off'), 'voice:off');
     assert.equal(matchVoiceCommand('voice on'), 'voice:on');
+    assert.equal(matchVoiceCommand('swell off'), 'swell:off');
+    assert.equal(matchVoiceCommand('swell on'), 'swell:on');
     assert.equal(matchVoiceCommand('music off'), 'music:none');
     assert.equal(matchVoiceCommand('eyes closed'), 'eyes:closed');
     assert.equal(matchVoiceCommand('skip'), 'skip');
@@ -190,15 +194,19 @@ describe('session prefs', () => {
     const storage = memoryStorage();
     const defaults = ensureSessionPrefs(storage);
     assert.equal(defaults.voiceOn, true);
+    assert.equal(defaults.swellOn, true);
     assert.equal(storage.getItem(VOICE_STORAGE_KEY), '1');
+    assert.equal(storage.getItem(SWELL_STORAGE_KEY), '1');
     assert.ok(storage.getItem(VOLUMES_STORAGE_KEY));
     assert.equal(storage.getItem(MUSIC_STORAGE_KEY), 'none');
 
     saveVoiceOn(false, storage);
+    saveSwellOn(false, storage);
     saveVolumes({ swell: 0.5, voice: 0.8, music: 0.4 }, storage);
     saveSessionMusicChoice('rain', storage);
     const loaded = loadSessionPrefs(storage);
     assert.equal(loaded.voiceOn, false);
+    assert.equal(loaded.swellOn, false);
     assert.equal(loaded.musicChoice, 'rain');
     assert.equal(loaded.lastMusicBed, 'rain');
     assert.equal(storage.getItem(LAST_MUSIC_BED_KEY), 'rain');
@@ -276,5 +284,19 @@ describe('confirm tick and voice mute', () => {
     engine.setVoiceEnabled(true);
     assert.equal(engine.voiceBus.gain.value, 0.7);
     assert.equal(engine.swellBus.gain.value, 0.6);
+  });
+
+  it('mutes only the swell bus and keeps the stored swell volume', async () => {
+    const engine = makeEngine();
+    await engine.start();
+    engine.setBusVolumes({ swell: 0.6, voice: 0.7, music: 0.5 });
+    engine.setSwellEnabled(false);
+    assert.equal(engine.getSwellEnabled(), false);
+    assert.equal(engine.swellBus.gain.value, 0);
+    assert.equal(engine.voiceBus.gain.value, 0.7);
+    engine.setBusVolumes({ swell: 0.4, voice: 0.7, music: 0.5 });
+    assert.equal(engine.swellBus.gain.value, 0);
+    engine.setSwellEnabled(true);
+    assert.equal(engine.swellBus.gain.value, 0.4);
   });
 });
