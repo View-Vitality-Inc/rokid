@@ -114,8 +114,8 @@ export default {
     devOverlay: false,
     devText: '',
     voiceOn: true,
-    voiceChip: 'VOICE ON',
-    musicChip: 'MUSIC',
+    voiceChip: 'Voice On',
+    musicChip: 'Music',
     eyesClosed: false,
     ctrlFocus: '',
     showHud: true,
@@ -143,8 +143,8 @@ export default {
     this._syncReadout = createSyncReadout();
     this.setData({
       voiceOn: this._voiceOn,
-      voiceChip: this._voiceOn ? 'VOICE ON' : 'VOICE OFF',
-      musicChip: this._musicChoice === 'none' ? 'MUSIC OFF' : 'MUSIC'
+      voiceChip: this._voiceOn ? 'Voice On' : 'Voice Off',
+      musicChip: this._musicChoice === 'none' ? 'Music Off' : 'Music'
     });
     this._bootAudio();
     this._rafId = null;
@@ -870,7 +870,7 @@ export default {
     this._applyAudioPrefs();
     this.setData({
       voiceOn: next,
-      voiceChip: next ? 'VOICE ON' : 'VOICE OFF'
+      voiceChip: next ? 'Voice On' : 'Voice Off'
     });
     this._confirmTick();
   },
@@ -887,7 +887,7 @@ export default {
     this._audioEngine?.setMusicChoice?.(choice);
     this._audioEngine?.followSession?.(this._orch, () => this._sessionNow());
     this.setData({
-      musicChip: choice === 'none' ? 'MUSIC OFF' : 'MUSIC'
+      musicChip: choice === 'none' ? 'Music Off' : 'Music'
     });
     if (confirm) this._confirmTick();
   },
@@ -1145,7 +1145,7 @@ export default {
       <text class="ctrl-chip-text">{{musicChip}}</text>
     </view>
     <view class="ctrl-chip {{ctrlFocus === 'eyes' ? 'ctrl-chip-focus' : ''}}" bindtap="toggleEyesClosed">
-      <text class="ctrl-chip-text">EYES</text>
+      <text class="ctrl-chip-text">Eyes</text>
     </view>
   </view>
 
