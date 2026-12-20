@@ -4,6 +4,7 @@ import { AdaptivePacer, BoxPacer } from '../../agent/lib/adaptive-pacer.js';
 import {
   AudioEngine,
   LOOKAHEAD_MS,
+  configureSessionAudioSession,
   detectWebAudioFeatures,
   fillOceanNoise,
   formatAudioDebugLines,
@@ -333,6 +334,16 @@ describe('fillOceanNoise', () => {
 });
 
 describe('AudioEngine', () => {
+  it('sets play-and-record on navigator.audioSession when the API exists', () => {
+    const session = { type: 'auto' };
+    assert.equal(
+      configureSessionAudioSession({ navigator: { audioSession: session } }),
+      'play-and-record',
+    );
+    assert.equal(session.type, 'play-and-record');
+    assert.equal(configureSessionAudioSession({}), null);
+  });
+
   it('degrades when AudioContext is missing', async () => {
     const engine = new AudioEngine({ global: {} });
     const status = await engine.start();

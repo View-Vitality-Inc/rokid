@@ -15,12 +15,17 @@ import {
   detectCueFeatures,
   getCueLeadMs,
   isCueLeadMeasured,
+  isPlayableCueBuffer,
+  isPcmCueFormat,
+  pcmBytesToAudioBuffer,
   planCueEvents,
   resetCueLeadToPlaceholder,
   resetSpeechPlayerLatencyToPlaceholder,
   selectCuePlaybackPath,
   setMeasuredCueLeadMs,
   setStartWhenReliable,
+  startLiveSpeechCue,
+  synthesizeCueBytes,
   thinningStage,
 } from '../../agent/lib/cue-bank.js';
 
@@ -331,7 +336,7 @@ describe('scheduling decisions', () => {
 });
 
 describe('fallback selection', () => {
-  it('prefers webaudio when synthesize, decode, and start(when) exist', () => {
+  it('uses SpeechAudioPlayer until start(when) is measured reliable', () => {
     const features = detectCueFeatures({
       speechSynthesis: { synthesize() {}, speak() {} },
       SpeechSynthesisUtterance: function Utterance() {},
@@ -341,6 +346,8 @@ describe('fallback selection', () => {
     });
     assert.equal(features.synthesize, true);
     assert.equal(features.startWhen, true);
+    assert.equal(selectCuePlaybackPath(features), 'speech-player');
+    setStartWhenReliable(true);
     assert.equal(selectCuePlaybackPath(features), 'webaudio');
   });
 
@@ -385,6 +392,12 @@ describe('fallback selection', () => {
     };
     assert.equal(selectCuePlaybackPath(features, { hasCachedAudio: true }), 'webaudio');
     assert.equal(selectCuePlaybackPath(features, { hasCachedAudio: false }), 'none');
+  });
+
+  it('rejects empty decoded buffers as unplayable', () => {
+    assert.equal(isPlayableCueBuffer(null), false);
+    assert.equal(isPlayableCueBuffer({ duration: 0, length: 0 }), false);
+    assert.equal(isPlayableCueBuffer({ duration: 0.4, length: 100 }), true);
   });
 });
 
@@ -463,6 +476,7 @@ describe('CueBank prepare', () => {
         },
       },
     };
+    setStartWhenReliable(true);
     const engine = makeEngine();
     await engine.start();
     const bank = new CueBank({
@@ -490,5 +504,316 @@ describe('CueBank prepare', () => {
     assert.ok(bank.scheduled.some((e) => e.cueId === CueId.BREATHE_IN));
     assert.ok(engine.scheduled.some((s) => s.kind === 'duck'));
     assert.equal(CUE_TEXTS[CueId.BREATHE_IN], 'Breathe in');
+  });
+
+  it('captures chunks that fire as soon as the synthesize task is delivered', async () => {
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const audio = new Uint8Array([4, 5, 6, 7]);
+    const globalObj = {
+      SpeechSynthesisUtterance: Utterance,
+      speechSynthesis: {
+        synthesize() {
+          const listeners = [];
+          const task = {
+            audioConfig: { format: 'mp3' },
+            finished: Promise.resolve({ duration: 0.2 }),
+            addEventListener(type, fn) {
+              listeners.push([type, fn]);
+            },
+          };
+          // Thenable delivers the task, then emits chunks on the next microtask.
+          // Attaching only after `await synthesize()` misses that turn.
+          return {
+            then(onFulfilled) {
+              queueMicrotask(() => {
+                for (const [type, fn] of listeners) {
+                  if (type === 'chunk') fn({ audio });
+                  if (type === 'end') fn({});
+                }
+              });
+              onFulfilled(task);
+            },
+          };
+        },
+      },
+    };
+    const rendered = await synthesizeCueBytes(globalObj, 'Hold');
+    assert.equal(rendered.bytes.byteLength, audio.byteLength);
+    assert.deepEqual(Array.from(rendered.bytes), Array.from(audio));
+  });
+
+  it('logs and marks prepare incomplete when the session stops waiting', () => {
+    const bank = new CueBank({
+      storage: { getItem: () => null, setItem() {} },
+    });
+    const status = bank.notePrepareIncomplete('session start wait elapsed');
+    assert.equal(status.ready, false);
+    assert.match(status.warning, /did not complete/);
+  });
+
+  it('builds a playable buffer from PCM cue bytes instead of decodeAudioData', async () => {
+    assert.equal(isPcmCueFormat('pcm'), true);
+    assert.equal(isPcmCueFormat('mp3'), false);
+    const pcm = new Uint8Array(8);
+    const view = new DataView(pcm.buffer);
+    view.setInt16(0, 0, true);
+    view.setInt16(2, 16384, true);
+    view.setInt16(4, -16384, true);
+    view.setInt16(6, 0, true);
+
+    let decodeCalls = 0;
+    class PcmAudioContext extends FakeAudioContext {
+      decodeAudioData() {
+        decodeCalls += 1;
+        return Promise.reject(new Error('decodeAudioData wants encoded audio'));
+      }
+    }
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const globalObj = {
+      AudioContext: PcmAudioContext,
+      AudioBufferSourceNode: FakeSourceProto,
+      SpeechSynthesisUtterance: Utterance,
+      SpeechAudioPlayer: class {
+        play() {}
+      },
+      speechSynthesis: {
+        speak() {},
+        async synthesize() {
+          return {
+            audioConfig: { format: 'pcm', sampleRate: 16000, channels: 1, sampleFormat: 's16' },
+            finished: Promise.resolve({ duration: 0.1 }),
+            addEventListener(type, fn) {
+              if (type === 'chunk') fn({ audio: pcm });
+            },
+          };
+        },
+      },
+    };
+    const engine = new AudioEngine({
+      AudioContext: PcmAudioContext,
+      global: { AudioContext: PcmAudioContext, AudioBufferSourceNode: FakeSourceProto },
+      schedule: () => 1,
+      clearSchedule: () => {},
+    });
+    await engine.start();
+    setStartWhenReliable(true);
+    const bank = new CueBank({
+      engine,
+      global: globalObj,
+      storage: { getItem: () => null, setItem() {} },
+      schedule: (fn) => {
+        fn();
+        return 1;
+      },
+      clearSchedule: () => {},
+    });
+    const status = await bank.prepare();
+    assert.equal(status.path, 'webaudio');
+    assert.equal(decodeCalls, 0);
+    const clip = bank.clips.get(CueId.BREATHE_IN);
+    assert.ok(clip?.buffer);
+    assert.equal(clip.buffer.sampleRate, 16000);
+    const built = pcmBytesToAudioBuffer(engine.ctx, pcm, {
+      format: 'pcm',
+      sampleRate: 16000,
+      channels: 1,
+      sampleFormat: 's16',
+    });
+    assert.ok(built);
+    assert.ok(Math.abs(built.getChannelData()[1] - 0.5) < 1e-6);
+  });
+
+  it('falls back to SpeechAudioPlayer when a webaudio cue has no decoded buffer', async () => {
+    let playCalls = 0;
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const globalObj = {
+      AudioContext: FakeAudioContext,
+      AudioBufferSourceNode: FakeSourceProto,
+      SpeechSynthesisUtterance: Utterance,
+      SpeechAudioPlayer: class {
+        play() {
+          playCalls += 1;
+        }
+      },
+      speechSynthesis: {
+        speak() {},
+        async synthesize() {
+          return {
+            audioConfig: { format: 'mp3' },
+            finished: Promise.resolve({ duration: 0.2 }),
+            addEventListener(type, fn) {
+              if (type === 'chunk') fn({ audio: new Uint8Array([1, 2, 3, 4]) });
+            },
+          };
+        },
+      },
+    };
+    setStartWhenReliable(true);
+    const engine = makeEngine();
+    await engine.start();
+    const bank = new CueBank({
+      engine,
+      global: globalObj,
+      storage: { getItem: () => null, setItem() {} },
+      schedule: (fn) => {
+        fn();
+        return 1;
+      },
+      clearSchedule: () => {},
+    });
+    await bank.prepare();
+    assert.equal(bank.path, 'webaudio');
+    for (const clip of bank.clips.values()) clip.buffer = null;
+    const tl = adaptiveTimeline(6);
+    bank.followSession({ phase: 'PACED', timeline: tl, phaseStartedAt: 0 }, () => 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(playCalls >= 1);
+  });
+
+  it('plays cues through SpeechAudioPlayer when start(when) is unmeasured', async () => {
+    let playCalls = 0;
+    let volumeSet = null;
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const globalObj = {
+      AudioContext: FakeAudioContext,
+      AudioBufferSourceNode: FakeSourceProto,
+      SpeechSynthesisUtterance: Utterance,
+      SpeechAudioPlayer: class {
+        constructor() {
+          this.audioPlayer = { volume: 0.2 };
+        }
+        play() {
+          playCalls += 1;
+          volumeSet = this.audioPlayer.volume;
+        }
+      },
+      speechSynthesis: {
+        speak() {},
+        async synthesize() {
+          return {
+            audioConfig: { format: 'mp3' },
+            finished: Promise.resolve({ duration: 0.2 }),
+            addEventListener(type, fn) {
+              if (type === 'chunk') fn({ audio: new Uint8Array([1, 2, 3, 4]) });
+            },
+          };
+        },
+      },
+    };
+    const engine = makeEngine();
+    await engine.start();
+    const bank = new CueBank({
+      engine,
+      global: globalObj,
+      storage: { getItem: () => null, setItem() {} },
+      schedule: (fn) => {
+        fn();
+        return 1;
+      },
+      clearSchedule: () => {},
+    });
+    const status = await bank.prepare();
+    assert.equal(status.path, 'speech-player');
+    const tl = adaptiveTimeline(6);
+    bank.followSession({ phase: 'PACED', timeline: tl, phaseStartedAt: 0 }, () => 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(playCalls >= 1);
+    assert.equal(volumeSet, 1);
+  });
+
+  it('plays SpeechAudioPlayer on a live task before synthesize finished', async () => {
+    let playCalls = 0;
+    let playedBeforeFinished = false;
+    let playTask = null;
+    const prepareTasks = [];
+    class Utterance {
+      constructor(text) {
+        this.text = text;
+      }
+    }
+    const globalObj = {
+      AudioContext: FakeAudioContext,
+      AudioBufferSourceNode: FakeSourceProto,
+      SpeechSynthesisUtterance: Utterance,
+      SpeechAudioPlayer: class {
+        constructor(task) {
+          this.task = task;
+          this.audioPlayer = { volume: 0.2 };
+        }
+        play() {
+          playCalls += 1;
+          playTask = this.task;
+          playedBeforeFinished = this.task?.state !== 'completed';
+        }
+      },
+      speechSynthesis: {
+        speak() {},
+        async synthesize() {
+          let resolveFinished;
+          const task = {
+            state: 'running',
+            audioConfig: { format: 'mp3' },
+            finished: new Promise((resolve) => {
+              resolveFinished = resolve;
+            }),
+            addEventListener(type, fn) {
+              if (type === 'chunk') fn({ audio: new Uint8Array([1, 2, 3, 4]) });
+            },
+          };
+          const finish = () => {
+            task.state = 'completed';
+            resolveFinished({ duration: 0.2 });
+          };
+          if (prepareTasks.length < ALL_CUE_IDS.length) {
+            prepareTasks.push(task);
+            queueMicrotask(finish);
+          } else {
+            setTimeout(finish, 40);
+          }
+          return task;
+        },
+      },
+    };
+    const engine = makeEngine();
+    await engine.start();
+    const bank = new CueBank({
+      engine,
+      global: globalObj,
+      storage: { getItem: () => null, setItem() {} },
+      schedule: (fn) => {
+        fn();
+        return 1;
+      },
+      clearSchedule: () => {},
+    });
+    const status = await bank.prepare();
+    assert.equal(status.path, 'speech-player');
+    assert.equal(prepareTasks.length, ALL_CUE_IDS.length);
+    assert.ok(prepareTasks.every((task) => task.state === 'completed'));
+    const tl = adaptiveTimeline(6);
+    bank.followSession({ phase: 'PACED', timeline: tl, phaseStartedAt: 0 }, () => 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(playCalls >= 1);
+    assert.equal(playedBeforeFinished, true);
+    assert.equal(prepareTasks.includes(playTask), false);
+    const live = await startLiveSpeechCue(globalObj, 'Hold');
+    assert.ok(live?.player);
+    assert.equal(live.task.state, 'running');
   });
 });
