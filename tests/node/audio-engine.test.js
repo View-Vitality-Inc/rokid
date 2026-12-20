@@ -407,6 +407,7 @@ describe('AudioEngine', () => {
     assert.ok(engine.scheduled.some((s) => s.phase === 'INHALE'));
   });
 
+
   it('reschedules future ramps after a rate change at the next inhale', async () => {
     const engine = makeEngine();
     await engine.start();

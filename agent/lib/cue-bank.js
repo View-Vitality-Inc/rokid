@@ -885,6 +885,9 @@ export class CueBank {
     this.scheduled = [];
     this._preparePromise = null;
     this._prepareTimer = null;
+    this._voiceOn = opts.voiceOn !== false;
+    this._sync = opts.syncReadout || null;
+    this._pendingStarts = [];
   }
 
   status() {
@@ -898,7 +901,26 @@ export class CueBank {
       startLatencyMs: getSpeechPlayerStartLatencyMs(),
       startLatencyMeasured: isSpeechPlayerLatencyMeasured(),
       features: this.features,
+      voiceOn: this._voiceOn,
     };
+  }
+
+  /**
+   * Session voice mute. Future cues are not scheduled; swell continues.
+   * @param {boolean} on
+   */
+  setVoiceEnabled(on) {
+    this._voiceOn = Boolean(on);
+    if (!this._voiceOn && this._clockNow) {
+      this._cancelFuture(this._clockNow());
+      this._scheduledKeys = new Set();
+      this._windowKey = '';
+    }
+    return this._voiceOn;
+  }
+
+  attachSyncReadout(readout) {
+    this._sync = readout || null;
   }
 
   /**
@@ -1099,6 +1121,8 @@ export class CueBank {
   tick() {
     if (this._closed || !this.ready || this.path === 'none') return;
     if (!this._timeline || !this._clockNow) return;
+    this.observeStarts();
+    if (!this._voiceOn) return;
     const nowMs = this._clockNow();
     const leadMs = getCueLeadMs();
     const lookahead = Math.max(this.engine?.lookaheadMs || 1500, leadMs + 800);
@@ -1138,6 +1162,7 @@ export class CueBank {
       clockNow: this._clockNow,
     });
     this.scheduled.push({ ...ev, path: this.path, durationMs });
+    this._sync?.noteScheduled?.({ ...ev, path: this.path });
 
     if (this.path === 'webaudio') {
       if (isPlayableCueBuffer(clip?.buffer)) {
@@ -1165,6 +1190,13 @@ export class CueBank {
       const when = Math.max(ctx.currentTime, engine.audioTimeForClockMs(ev.playAtMs));
       src.start(when);
       this._voiceSources.push({ src, playAtMs: ev.playAtMs });
+      this._pendingStarts.push({
+        key: ev.key,
+        path: 'webaudio',
+        when,
+        playAtMs: ev.playAtMs,
+        recorded: false,
+      });
     } catch (err) {
       this.warning = `Cue start(when) failed (${String(err?.message || err)}); swell continues.`;
     }
@@ -1177,6 +1209,12 @@ export class CueBank {
       this._startSpeechPlayer(ev, clip);
     }, delay);
     this._playerTimers.push({ id, playAtMs: ev.playAtMs });
+    this._pendingStarts.push({
+      key: ev.key,
+      path: 'speech-player',
+      playAtMs: ev.playAtMs,
+      recorded: false,
+    });
   }
 
   async _startSpeechPlayer(ev, clip) {
@@ -1202,9 +1240,65 @@ export class CueBank {
       if (!live?.player) return;
       if (clip) clip.task = live.task;
       this._players.push(live.player);
+      const startedAt = this._clockNow ? this._clockNow() : Date.now();
+      const pending = this._pendingStarts.find((p) => p.key === ev.key && !p.recorded);
+      if (pending) pending.playCalledAt = startedAt;
+      else {
+        this._pendingStarts.push({
+          key: ev.key,
+          path: 'speech-player',
+          playAtMs: ev.playAtMs,
+          playCalledAt: startedAt,
+          recorded: false,
+        });
+      }
+      this.observeStarts();
     } catch (err) {
       this.warning = `SpeechAudioPlayer fallback failed (${String(err?.message || err)}).`;
     }
+  }
+
+  /**
+   * Record observed cue starts for the dev overlay. Analyser onset when
+   * present; otherwise the audio clock crossing `when`, or SpeechAudioPlayer
+   * play() time. These are software observations, not a glasses measurement.
+   */
+  observeStarts() {
+    if (!this._clockNow) return;
+    const nowMs = this._clockNow();
+    const engine = this.engine;
+    const ctx = engine?.ctx;
+    const rms = engine?.readVoiceRms?.();
+    const remain = [];
+    for (const item of this._pendingStarts) {
+      if (item.recorded) continue;
+      let actual = null;
+      let method = '';
+      if (item.path === 'webaudio' && ctx && Number.isFinite(item.when)) {
+        if (rms != null && rms > 0.012 && ctx.currentTime + 0.02 >= item.when) {
+          actual = nowMs;
+          method = 'onset';
+        } else if (rms == null && ctx.currentTime >= item.when) {
+          actual =
+            typeof engine.clockMsForAudioTime === 'function'
+              ? engine.clockMsForAudioTime(item.when)
+              : nowMs;
+          method = 'audio-clock';
+        }
+      } else if (item.path === 'speech-player' && item.playCalledAt != null) {
+        actual = item.playCalledAt;
+        method = 'play-call';
+      }
+      if (actual != null) {
+        item.recorded = true;
+        this._sync?.noteActualStart?.(item.key, actual, method);
+      } else if (nowMs < item.playAtMs + 2500) {
+        remain.push(item);
+      } else {
+        this._sync?.dropPending?.(item.key);
+      }
+    }
+    this._pendingStarts = remain;
   }
 
   _cancelFuture(nowMs) {
@@ -1230,6 +1324,15 @@ export class CueBank {
       }
     }
     this._playerTimers = remain;
+    const keepPending = [];
+    for (const item of this._pendingStarts) {
+      if (item.playAtMs >= nowMs - TIME_EPS_MS && !item.recorded) {
+        this._sync?.dropPending?.(item.key);
+      } else {
+        keepPending.push(item);
+      }
+    }
+    this._pendingStarts = keepPending;
     this.engine?.cancelFutureDucks?.(nowMs);
   }
 
@@ -1259,6 +1362,7 @@ export class CueBank {
       }
     }
     this._players = [];
+    this._pendingStarts = [];
   }
 }
 

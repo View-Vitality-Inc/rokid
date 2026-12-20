@@ -25,6 +25,8 @@
  *   slower | too fast → slower
  *   faster | too slow → faster
  *   music ocean | music rain | music piano | music off → music:<id>
+ *   voice off | voice on → voice:off | voice:on
+ *   eyes closed → eyes:closed
  */
 
 import { matchMusicVoice } from '../lib/music-catalog.js';
@@ -69,6 +71,11 @@ export function matchVoiceCommand(transcript) {
   if (/\bexit\b/.test(t)) return 'exit';
   const musicCmd = matchMusicVoice(t);
   if (musicCmd) return musicCmd;
+  if (/\bvoice\s+off\b/.test(t) || /\bmute\s+voice\b/.test(t)) return 'voice:off';
+  if (/\bvoice\s+on\b/.test(t)) return 'voice:on';
+  if (/\beyes[\s-]*closed\b/.test(t) || /\bclose\s+(your\s+)?eyes\b/.test(t)) {
+    return 'eyes:closed';
+  }
   if (/breathe\s+again/.test(t)) return 'again';
   if (/pair\s+sensor|\bpair\b/.test(t)) return 'pair';
   if (/\bretry\b/.test(t)) return 'retry';

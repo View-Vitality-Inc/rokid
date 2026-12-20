@@ -39,9 +39,9 @@ import {
 import {
   MUSIC_CHOICES,
   loadMusicChoice,
-  musicChoiceMeta,
-  saveMusicChoice
+  musicChoiceMeta
 } from '../../lib/music-catalog.js';
+import { saveSessionMusicChoice } from '../../lib/session-prefs.js';
 import { createStorageAdapter } from '../../adapters/storage-adapter.js';
 import {
   canActivateDemoSignal,
@@ -831,7 +831,7 @@ export default {
   _applyMusicChoice(id, persist) {
     const choice = persist === false
       ? loadMusicChoice(this._storage)
-      : saveMusicChoice(id, this._storage);
+      : saveSessionMusicChoice(id, this._storage);
     this.setData({
       musicChoice: choice,
       musicLabel: musicChoiceMeta(choice).label
