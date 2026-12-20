@@ -1,5 +1,5 @@
 /**
- * Music catalog for Breath Coach: Ocean Drift, Rain Canopy, Night Piano, None.
+ * Music catalog for Breath Coach: Drone, Rain Canopy, Night Piano, None.
  * Beatless beds only. Wellness and guided breathing only. Not a medical device.
  */
 
@@ -18,8 +18,8 @@ export const MusicChoice = Object.freeze({
 export const MUSIC_CHOICES = Object.freeze([
   {
     id: MusicChoice.OCEAN,
-    label: 'Ocean Drift',
-    shortLabel: 'OCEAN',
+    label: 'Drone',
+    shortLabel: 'DRONE',
     kind: 'generated',
     src: null,
   },
@@ -71,7 +71,7 @@ export function normalizeMusicChoice(id) {
     .trim();
   if (CHOICE_IDS.has(key)) return key;
   if (key === 'off' || key === 'no' || key === 'silence') return MusicChoice.NONE;
-  if (key === 'ocean drift' || key === 'oceandrift') return MusicChoice.OCEAN;
+  if (key === 'ocean drift' || key === 'oceandrift' || key === 'drone') return MusicChoice.OCEAN;
   if (key === 'rain canopy' || key === 'raincanopy') return MusicChoice.RAIN;
   if (key === 'night piano' || key === 'nightpiano') return MusicChoice.PIANO;
   return DEFAULT_MUSIC_CHOICE;
@@ -127,7 +127,7 @@ export function matchMusicScreenVoice(transcript) {
     .toLowerCase()
     .trim();
   if (!t) return null;
-  if (/\bocean\b/.test(t)) return 'music-screen:' + MusicChoice.OCEAN;
+  if (/\bdrone\b/.test(t) || /\bocean\b/.test(t)) return 'music-screen:' + MusicChoice.OCEAN;
   if (/\brain\b/.test(t)) return 'music-screen:' + MusicChoice.RAIN;
   if (/\bpiano\b/.test(t)) return 'music-screen:' + MusicChoice.PIANO;
   if (/\bnone\b/.test(t)) return 'music-screen:' + MusicChoice.NONE;
@@ -147,7 +147,7 @@ export function matchMusicVoice(transcript) {
   if (/\bmusic\s+(off|none|no)\b/.test(t) || /\b(stop|disable)\s+music\b/.test(t)) {
     return 'music:' + MusicChoice.NONE;
   }
-  if (/\bmusic\s+ocean\b/.test(t) || /\bocean\s+drift\b/.test(t)) {
+  if (/\bmusic\s+drone\b/.test(t) || /\bmusic\s+ocean\b/.test(t) || /\bocean\s+drift\b/.test(t)) {
     return 'music:' + MusicChoice.OCEAN;
   }
   if (/\bmusic\s+rain\b/.test(t) || /\brain\s+canopy\b/.test(t)) {

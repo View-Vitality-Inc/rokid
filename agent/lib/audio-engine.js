@@ -1069,7 +1069,7 @@ export class AudioEngine {
   _ensureOceanPlaying() {
     if (!this.ctx || this._oceanNodes.length || this._closed) return;
     if (typeof this.ctx.createOscillator !== 'function') {
-      this._musicWarning = 'Oscillator missing; Ocean Drift cannot generate.';
+      this._musicWarning = 'Oscillator missing; Drone cannot generate.';
       return;
     }
     const ctx = this.ctx;

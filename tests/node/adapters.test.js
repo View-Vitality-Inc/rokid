@@ -86,10 +86,12 @@ describe('matchVoiceCommand', () => {
     assert.equal(matchVoiceCommand('two rounds'), 'rounds:2');
     assert.equal(matchVoiceCommand('Five rounds please'), 'rounds:5');
     assert.equal(matchVoiceCommand('9 rounds'), 'rounds:9');
+    assert.equal(matchVoiceCommand('music drone'), 'music:ocean');
     assert.equal(matchVoiceCommand('music ocean'), 'music:ocean');
     assert.equal(matchVoiceCommand('music rain'), 'music:rain');
     assert.equal(matchVoiceCommand('music piano'), 'music:piano');
     assert.equal(matchVoiceCommand('music off'), 'music:none');
+    assert.equal(matchVoiceCommand('drone'), 'music-screen:ocean');
     assert.equal(matchVoiceCommand('ocean'), 'music-screen:ocean');
     assert.equal(matchVoiceCommand('rain'), 'music-screen:rain');
     assert.equal(matchVoiceCommand('piano'), 'music-screen:piano');

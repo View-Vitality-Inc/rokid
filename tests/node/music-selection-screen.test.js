@@ -80,11 +80,13 @@ describe('music selection markup', () => {
 });
 
 describe('music screen voice', () => {
-  it('matches bare ocean, rain, piano, and none', () => {
+  it('matches bare drone, rain, piano, and none', () => {
+    assert.equal(matchMusicScreenVoice('drone'), 'music-screen:ocean');
     assert.equal(matchMusicScreenVoice('ocean'), 'music-screen:ocean');
     assert.equal(matchMusicScreenVoice('Rain'), 'music-screen:rain');
     assert.equal(matchMusicScreenVoice('please piano'), 'music-screen:piano');
     assert.equal(matchMusicScreenVoice('none'), 'music-screen:none');
+    assert.equal(matchVoiceCommand('drone'), 'music-screen:ocean');
     assert.equal(matchVoiceCommand('ocean'), 'music-screen:ocean');
     assert.equal(matchVoiceCommand('rain'), 'music-screen:rain');
     assert.equal(matchVoiceCommand('piano'), 'music-screen:piano');
@@ -92,7 +94,9 @@ describe('music screen voice', () => {
   });
 
   it('keeps prefixed catalog phrases on the existing matcher', () => {
+    assert.equal(matchMusicVoice('music drone'), 'music:ocean');
     assert.equal(matchMusicVoice('music ocean'), 'music:ocean');
+    assert.equal(matchVoiceCommand('music drone'), 'music:ocean');
     assert.equal(matchVoiceCommand('music ocean'), 'music:ocean');
     assert.equal(matchVoiceCommand('music rain'), 'music:rain');
     assert.equal(matchVoiceCommand('music piano'), 'music:piano');
